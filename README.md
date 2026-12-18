@@ -1,3 +1,10 @@
+> [!NOTE]
+> **SwarmMaster** is a fork of Whip ([kosumic/whip](https://github.com/kosumic/whip)), licensed under AGPL-3.0-or-later, the same as upstream. It aims to be a privacy-first Android app for natural, hands-free voice conversations with AI coding agents running in Herdr, with all speech processed on the device.
+>
+> The Whip name, logo and artwork belong to upstream (see [BRANDING.md](BRANDING.md)). The app in this repository has not yet been rebranded. Everything below this note is upstream Whip's README, unchanged.
+>
+> The SwarmMaster vision, requirements and MVP design are in [docs/swarmmaster/](docs/swarmmaster/VISION.md).
+
 <p align="center">
   <img src="assets/whip-cyborg-hand-concept.svg" alt="Whip app icon" width="128">
 </p>
