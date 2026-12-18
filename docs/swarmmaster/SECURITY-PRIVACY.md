@@ -139,6 +139,19 @@ In JavaScript there are exactly three `fetch` call sites (rows 3, 4 and 6) and n
 
 **Open device question:** after the process dies while the phone is locked, can the app reconnect without the user unlocking? The global keychain path needs authentication. T-DEV-11 answers this.
 
+## Storage policy
+
+Storing conversation text is intended: the local voice-call history, the transcript cache and the send queue exist so that the user can see and recover the conversation (D-03 [persistence contract](MVP-DESIGN.md#persistence-contract)). The policy therefore separates **permitted** from **prohibited** storage, rather than forbidding text everywhere. It applies to every SwarmMaster build, and the backup rows apply to the local-only profile.
+
+| Data | Permitted | Prohibited | Verified by |
+|---|---|---|---|
+| SSH credentials (passwords, private keys, passphrases) | Keystore-backed protected storage only | Plaintext anywhere: app database, other app files, shared preferences, logs, diagnostics exports, backups | T-DEV-12, AC-01.6 |
+| Conversation text (prompts, replies, notices, terminal text) | The designated app-private stores: local voice-call history, transcript cache, offline terminal cache, send queue | Diagnostic logs: the in-memory app log, logcat, exported diagnostics. Any other file. **Backups in the local-only profile** (backup is disabled there, D-08) | T-DEV-12, AC-07.6 |
+| Microphone audio | Transient memory buffers during capture | Any persistent file or cache | INSP-02, T-DEV-12, AC-02.6 |
+| Hostnames, ports, runtime IDs, error text | App database, logs (documented under [Logging](#logging)) | Exported off the device automatically | INSP-06 |
+
+**At rest.** The designated stores are app-private files. They are protected by Android's sandbox and file-based encryption while the device is locked, not by a SwarmMaster-specific encryption layer (platform behaviour, ASSUMPTION for the OEM build). Encrypting transcripts with a separate key is not part of the MVP.
+
 ## Signing keys
 
 Android trusts app updates by signing-key identity. A key anyone can download lets anyone ship an "update" that inherits the app's data, including stored credentials. Android's documentation describes debug certificates as insecure by design. So (D-17, AC-07.12):
@@ -195,14 +208,14 @@ So even D-16 can only guarantee that there is no code path. The OS does not bloc
 
 - App logs live in memory (500 entries) and may contain hostnames. SSH latency diagnostics are kept on the device (500 records) (DOC-CLAIM `PRIVACY.md`).
 - Native logcat lines carry runtime IDs and error text, possibly hostnames. Only adb or the system can read them (SOURCE `rs/host_runtime/diagnostics.rs:92-110`). Voice-service logs carry token IDs and device-type numbers, not text (SOURCE `kt/VoiceCallService.kt`).
-- New SwarmMaster code never logs prompt text, reply text, audio or credentials. T-DEV-12 checks this with canary strings.
+- New SwarmMaster code never logs prompt text, reply text, audio or credentials, as the [storage policy](#storage-policy) prohibits. T-DEV-12 checks this with canary strings.
 
 ## Identified risks
 
 | # | Risk | Severity | Mitigation |
 |---|---|---|---|
-| S1 | A misheard or nearby "yes" is typed into an approval prompt | High | D-04 refuses on known-blocked, unknown and stale status and when a live prompt is visible, checked at admission, before insertion and before Enter. There is no voice approval path. **Residual:** a prompt that appears after the final check can still receive the text, because `pane.send_text` has no precondition (SOURCE `crates/herdr-protocol/src/control_schema.rs:484-487`). The window is measured (PT-19) and its acceptance is OD-19. A full fix needs a conditional send in Herdr |
-| S2 | A prompt mechanism that reports neither `Blocked` nor a recognisable live prompt | Medium–high | B-08 inventories every mechanism the owner uses. An unprotected mechanism makes voice unavailable for that agent kind, or is decided by OD-19. Unknown status fails safe |
+| S1 | A misheard or nearby "yes" is typed into an approval prompt | High | D-04 refuses on known-blocked, unknown and stale status and when a live prompt is visible, checked at admission, before insertion and before Enter. There is no voice approval path. **Residual:** two race windows remain, because `pane.send_text` has no precondition (SOURCE `crates/herdr-protocol/src/control_schema.rs:484-487`). In W1, a prompt that appears before the text arrives receives the characters, and a single character can select an option. In W2, a prompt that appears before Enter arrives receives the Enter. Each window is the state-propagation delay (PT-19) plus the check-to-effect delay (PT-20), measured separately on disposable, non-destructive test agents. The residual risk is **not accepted** until it has been measured (OD-19). A full fix needs a conditional submission in Herdr, evaluated at execution ([D-04 proposal](MVP-DESIGN.md#upstream-proposal-conditional-submission-in-herdr)) |
+| S2 | A prompt mechanism that reports neither `Blocked` nor a recognisable live prompt | Medium–high | B-08 inventories every mechanism the owner uses. Voice submission is **prohibited** for any agent kind not on the coverage allowlist, and an agent kind with an unprotected mechanism stays off it. Unknown and stale states fail closed. A mechanism nobody has seen yet, in an allowed agent kind, is part of the OD-19 residual |
 | S3 | Content reaches third parties through optional cloud features | Medium today, low with the profile | D-08 enforces refusal at the boundaries, including for persisted settings (T-DEV-16). D-16 removes the cloud code |
 | S4 | The platform recogniser or TTS engine uses the network | Medium | T-DEV-03, with all UIDs and a controlled network. Outside the app's control. Stated openly |
 | S5 | Barge-in submits a passer-by's speech | Low–medium | Earbud microphone, VAD sensitivity, PT-09. Approvals happen only on screen |
@@ -210,7 +223,7 @@ So even D-16 can only guarantee that there is no code path. The OS does not bloc
 | S7 | Tailscale sees device metadata | Low | Accepted. The user chose the client |
 | S8 | Logcat contains hostnames and error text | Low | Readable only through adb or the system. Documented |
 | S9 | Cleartext traffic allowed app-wide | Low | SSH does not use it. Unchanged for the MVP |
-| S10 | "Accepted" means the Herdr host acknowledged, not that the agent read the text | Low | D-03 row 4 (`delivered-unmatched` reported) |
+| S10 | Transport acknowledgement (`Accepted`) means Herdr accepted the write, not that the agent consumed the text. The agent may crash or discard the input | Low | D-03 separates the two: `confirmed` only when the marker is observed in the agent's history, otherwise `acknowledged-unconfirmed`, reported and never resent. AC-06.4 requires transcript presence of at most one for unconfirmed submissions, and checks at-most-once dispatch from the rig's write log, not from the transcript |
 | S11 | A compromised host | Accepted | Host-key pinning. Agent forwarding off |
 | S12 | The egress test cannot inspect TLS content | Low (method) | Proof by destination and timing across all UIDs on a controlled network, with the limitation stated |
 | S13 | Upstream's reserved branding shipped in a distributed build | Legal | D-14 before any distribution |

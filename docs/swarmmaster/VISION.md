@@ -35,7 +35,7 @@ The project aims for the shortest path to that goal:
 >
 > The same agent session must remain accessible through the existing visual chat and terminal interfaces.
 
-The MVP is done when this scenario passes on the reference device (see [MVP-TEST-PLAN.md](MVP-TEST-PLAN.md#e2e-01-one-hour-walk)).
+This scenario, run on the reference device as the one-hour walk (see [MVP-TEST-PLAN.md](MVP-TEST-PLAN.md#e2e-01-one-hour-walk)), is the culminating acceptance test. The MVP is complete when it passes together with the automated, rig, device, security and privacy checks listed in the [definition of done](MVP-REQUIREMENTS.md#mvp-definition-of-done).
 
 ## Reference environment
 

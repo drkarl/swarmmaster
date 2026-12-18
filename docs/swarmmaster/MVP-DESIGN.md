@@ -26,8 +26,8 @@ The design was revised after the owner's review (round 1, 2026-12-18), which end
 | D-01 | Ship the Core-Telecom (GitHub-channel) build profile with no cloud keys | GAP-08 | MVP-04, MVP-07 | Configuration | Required |
 | D-17 | Owner-controlled signing and a distinct development `applicationId` from the first real-credential install | GAP-19 | MVP-07 (AC-07.12) | S (one build property) | Required, phase 1 |
 | D-02 | Configurable end-of-turn silence | GAP-01 | MVP-03 | S–M | Required |
-| D-03 | Voice call survives reconnects, with explicit delivery states and invariants | GAP-03 | MVP-06, MVP-10 | M | Required |
-| D-04 | Approval guard with known-ready, known-blocked, unknown and stale states, checked at three points | GAP-02, GAP-18 | MVP-09 | M | Required (safety) |
+| D-03 | Voice call survives reconnects, with explicit delivery states, invariants, composed suspension reasons and a bounded retention guarantee | GAP-03 | MVP-06, MVP-10 | M | Required |
+| D-04 | Approval guard with known-ready, known-blocked, unknown and stale states, checked at three points, two measured race windows, and a coverage allowlist of agent kinds | GAP-02, GAP-18 | MVP-09 | M | Required (safety) |
 | D-05 | Audible connection, delivery and error cues for Local calls | GAP-04 | MVP-03, MVP-06 | S–M | Required |
 | D-06 | Conversational notifications in four categories, with a defined notice queue | GAP-05 | MVP-09, MVP-10 | M | Required. Form set by OD-07 |
 | D-07 | Bounded wait when the earbuds disconnect | GAP-06 | MVP-04, MVP-05 | M | Required if OD-08 chooses it |
@@ -112,14 +112,14 @@ The decision is made at the **phase 2 feasibility gate**, from measurements of t
 3. Measure the same prompts on a **Smart Turn feasibility spike build** (see C-3).
 4. Gate outcome:
    - Silence alone meets PT-10, PT-11 and PT-02: D-02 only.
-   - Otherwise, if Smart Turn meets them: C-3a becomes required in phase 3.
-   - Otherwise: the owner chooses between C-3b and a revised PT-11 (OD-17).
+   - Otherwise, if Smart Turn meets them, including the battery limit PT-15: C-3a becomes required in phase 3.
+   - Otherwise: C-3b, a configurable spoken end-of-turn phrase. The targets are **not** relaxed (OD-17, decided).
 
 E2E-01 keeps 5 to 10 s thinking pauses, because that is the owner's real use. It passes only with a mechanism that meets PT-11.
 
 ## D-03 Voice call survives reconnects
 
-**Serves:** GAP-03. MVP-06 (AC-06.1, 06.3 to 06.9), MVP-10 (AC-10.4, 10.5).
+**Serves:** GAP-03. MVP-06 (AC-06.1, 06.3 to 06.10), MVP-10 (AC-10.4, 10.5).
 
 Today a Local call fails for good in three cases (SOURCE; CONFIRMED by a scratch test):
 - after 30 s without a transcript binding
@@ -134,62 +134,125 @@ Today a Local call fails for good in three cases (SOURCE; CONFIRMED by a scratch
   - **Capture is closed to new turns.** VAD onsets are ignored, and the user hears the reconnecting cue (D-05).
   - Entering Recovering starts a new **dispatch epoch** (see invariant I4).
   - The 30 s `BINDING_TIMEOUT` is replaced, for this case, by the **outage limit**. PROPOSED 10 min (OD-10).
-  - When the binding returns for the **same agent and session ID**, the call returns to Listening with the "Reconnected" cue. If the session ID changed, the call ends (row 6 of the table below).
-- **Held**: a submission is Ambiguous. Capture is closed and a reminder plays every 60 s. The call resumes Listening only after the user resolves the entry on screen. **Hands-free resolution (for example a spoken "resend") is deliberately not offered**: a misheard command could cause the very duplicate this rule prevents.
+  - When the binding returns for the **same agent and session ID**, the `connectivity` reason is removed and the "Reconnected" cue plays. The call listens again only if no other suspension reason remains. If the session ID changed, the call ends (row 6 of the table below).
+- **Held**: a submission is `uncertain`. Capture is closed and a reminder plays every 60 s. The call resumes Listening only after the user resolves the entry on screen. **Hands-free resolution (for example a spoken "resend") is deliberately not offered**: a misheard command could cause the very duplicate this rule prevents.
+- Recovering, Held and the D-07 and D-10 suspensions are **not separate exclusive states**. Each is one suspension reason, and they compose as described in [Composed recovery](#composed-recovery-suspension-reasons).
 - **Initial binding:** the 30 s limit for the first bind stays.
 - **Dispatch and match deadlines:** both 30 s deadlines stay unchanged.
 
 ### Delivery states and invariants
 
-Each row maps a submission state to the upstream signal that identifies it, and to the required behaviour.
+**Acknowledgement is not consumption.** The protocol gives the app two different pieces of evidence, and the design never treats one as the other:
 
-| # | Submission state | Upstream signal | Required behaviour | Outcome recorded |
-|---|---|---|---|---|
-| 1 | Captured but not dispatched before or during an outage | Queue entry in Queued or Preparing, no write started, when Recovering or Held is entered | **Cancel.** Remove the call-owned entry (`queue.cancel_voice`, which already exists for call failure, `rs/voice_chat/coordinator.rs:316-327`). Never send it later. Say "Your last message was not sent." | `cancelled` |
-| 2 | Definitely not delivered | `Failed`: nothing reached the wire, the bounded retry was exhausted, or the target changed | Report the failure. Return to Listening (no Held state, because nothing is uncertain). No automatic retry beyond upstream's bounded unsent retry while still Connected | `not-delivered` |
-| 3 | Possibly delivered | `Ambiguous`: the write started and the reply was lost, the write was partial, or Enter was rejected | Report the uncertainty. **Never resend automatically.** Enter Held | `uncertain` |
-| 4 | Delivered, reply not yet observed | `Accepted` receipt, turn match pending | After reconnection, find the turn in the transcript by the submission's marker (`[Whip local voice <uuid>]`). If found, continue: speak the reply. If it is not found by the match deadline, which counts from the moment of rebinding, say "Sent, but I couldn't find the reply. Check the screen." and return to Listening | `delivered` or `delivered-unmatched` |
-| 5 | Rejected by the approval guard | D-04 refusal | Not queued. "The agent is waiting…" (D-04) | `rejected` |
-| 6 | Agent session replaced | Pinned session ID changed (existing check, `rs/host_runtime/local_voice.rs`) | End the call. Revoke all undispatched input. **Never** transfer pending input to the new session | `cancelled` (for pending entries) |
-| 7 | User ends the call | Hang-up | Revoke all undispatched input (existing behaviour) | `cancelled` |
+- **Transport acknowledgement:** Herdr returned success for the `pane.send_text` write and the Enter key (upstream's `Accepted` receipt). This proves the bytes reached the pane's input. It does **not** prove the agent read them: the agent can crash, be restarted, or discard input before turning it into a turn.
+- **Confirmed consumption:** the submission's marker (`[Whip local voice <uuid>]`) is observed in the agent's own history. This is the only evidence that the agent consumed the text.
+
+Each row maps a submission state to the upstream signal that identifies it, the required behaviour, and the expected **transcript presence** (how many times the marker may appear in the agent's history).
+
+| # | Submission state | Upstream signal | Required behaviour | Outcome recorded | Transcript presence |
+|---|---|---|---|---|---|
+| 1 | Captured but not dispatched before or during an outage | Queue entry in Queued or Preparing, no write started, when any suspension reason is added | **Cancel.** Remove the call-owned entry (`queue.cancel_voice`, which already exists for call failure, `rs/voice_chat/coordinator.rs:316-327`). Never send it later. Say "Your last message was not sent." | `cancelled` | 0 |
+| 2 | Definitely not delivered | `Failed`: nothing reached Herdr, the bounded retry was exhausted, or the target changed | Report the failure. Return to Listening if no other suspension reason holds (nothing is uncertain). No automatic retry beyond upstream's bounded unsent retry while still Connected | `not-delivered` | 0 |
+| 3 | Possibly delivered | `Ambiguous`: the write started and the reply was lost, the write was partial, or Enter was rejected | Report the uncertainty. **Never resend automatically.** Add the `unresolved-submission` reason (Held) | `uncertain` | 0 or 1 |
+| 4a | Acknowledged and consumed | `Accepted` receipt, then the marker is found in the agent's history (before or after a reconnect) | Speak the reply | `confirmed` | Exactly 1 |
+| 4b | Acknowledged, consumption not observed | `Accepted` receipt, but the marker is not found by the match deadline, which counts from the moment of rebinding | Say "Sent, but I couldn't confirm the agent received it. Check the screen." **Never resend.** Return to Listening if no other reason holds. If the marker appears later, the entry is annotated `confirmed (late)` | `acknowledged-unconfirmed` | 0 or 1 |
+| 5 | Rejected by the approval guard | D-04 refusal | Not queued. "The agent is waiting…" (D-04) | `rejected` | 0 |
+| 6 | Agent session replaced | Pinned session ID changed (existing check, `rs/host_runtime/local_voice.rs`) | End the call. Revoke all undispatched input. **Never** transfer pending input to the new session | `cancelled` (for pending entries) | 0 |
+| 7 | User ends the call | Hang-up | Revoke all undispatched input (existing behaviour) | `cancelled` | 0 |
+
+Row 4b is the honest answer to the protocol's limit: an acknowledged write that never became an agent turn (for example because the agent crashed) is reported as unconfirmed, not as delivered. The app never claims more certainty than the evidence gives it.
 
 **Invariants.** Each must hold in every scenario, and each is covered by regression tests:
 
-- **I1 Identity.** Every utterance gets one submission ID, the marker UUID, at capture. The ID travels with it through the queue, the receipt, the call transcript and the outcome.
-- **I2 One outcome.** Every submission ID reaches exactly one terminal outcome from the table above. Outcomes never change once recorded. Exception: `uncertain` may later be annotated by the user, but never resent by the app.
-- **I3 At most one write.** No submission ID is ever written to the pane more than once, across reconnects, call stages, call end or app restart.
-- **I4 Epoch fencing.** A submission may be dispatched only in the dispatch epoch in which it was captured. Entering Recovering, Held or Ended increments the epoch. The queue refuses to dispatch a call-owned entry from an older epoch.
+- **I1 Identity.** Every utterance gets one submission ID, the marker UUID, at capture. The ID travels with it through the local history, the queue, the receipt, the call transcript and the outcome.
+- **I2 One outcome.** Every submission ID reaches exactly one terminal outcome from the table above. Outcomes never change once recorded. Exceptions: `uncertain` and `acknowledged-unconfirmed` may later be **annotated** with evidence (the user's resolution, or a late marker match), but the app never resends them.
+- **I3 At most one write.** No submission ID is written to the pane more than once, across reconnects, suspension reasons, call end or app restart. A **write** is a `pane.send_text` request that may have reached Herdr. Upstream's bounded retry of an attempt that **definitely** never reached Herdr (the request was not sent, or Herdr rejected it before any effect, which upstream reports as unsent) is therefore not a second write, and does not violate I3. Anything that might have reached Herdr is `uncertain` and is never retried.
+- **I4 Epoch fencing.** A submission may be dispatched only in the dispatch epoch in which it was captured. Adding any suspension reason, or ending the call, increments the epoch. The queue refuses to dispatch a call-owned entry from an older epoch.
 - **I5 Ownership.** The voice call owns its queue entries. Cancellation by the call removes only its own entries. The queue never dispatches an entry that its owning call has cancelled or that belongs to a call that has ended.
 - **I6 Destination pinning.** A submission bound to agent session S is never dispatched to a session other than S. This is upstream's existing check, kept.
-- **I7 Reporting.** Every outcome other than `delivered` is reported to the user: a cue during the call, plus an entry in the local call history.
+- **I7 Reporting.** Every outcome other than `confirmed` is reported to the user: a cue during the call, plus an entry in the local call history.
 
-**Tests (AUTO-OUTCOME, RIG-02).**
+**Tests (AUTO-OUTCOME, AUTO-SUSPEND, RIG-02).**
 - Unit tests for each table row, and for each invariant under these interleavings:
   - outage before dispatch
   - outage during the write
   - outage after Accepted
-  - session change during Recovering
-  - hang-up during Held
-  - app restart during Held
-- The rig harness records every submission ID and its outcome, then counts how many times each marker appears in the agent's history. The assertions follow AC-06.4. Tests compare **identities**, not totals.
+  - agent killed after Accepted, before it consumes the text (row 4b)
+  - session change while connectivity is suspended
+  - hang-up while Held
+  - app restart while Held
+  - a definitely-unsent attempt retried by upstream's bounded retry (one write, no I3 violation)
+- **At-most-once is verified independently of the agent's history.** The rig records every write in a **write log**: a logging proxy on the Herdr server socket records each `pane.send_text` request with the marker it carries, and the scripted agent records every byte received on its PTY, before deciding whether to consume it. I3 is asserted on the write log (each ID at most once). The agent's history is used only to check transcript presence against the table. Tests compare **identities**, not totals.
 
-**Touch points:** `crates/voice-call-local/src/coordinator.rs` (stages, epoch), `rs/voice_chat/coordinator.rs:293-327` (receipt handling), `rs/voice_chat/transcript.rs:124-140` (binding), `rs/terminal_submissions.rs` (epoch-fenced cancellation of call-owned entries), and a Kotlin bridge call for the notification text "Reconnecting" (`kt/VoiceCallService.kt:305-310`, which today only `RealtimeVoice` uses).
+### Composed recovery: suspension reasons
+
+Several mechanisms can stop capture at once: D-03 (connectivity, an unresolved submission), D-07 (headset lost) and D-10 (audio focus lost). They are not modelled as a combined state machine. Each mechanism owns one **independent suspension reason**, and one common invariant decides whether the call may listen.
+
+| Reason | Added by | Removed only when |
+|---|---|---|
+| `connectivity` | D-03: transcript binding lost after the call started | The binding returns for the same agent session ID |
+| `unresolved-submission` | D-03 row 3: a submission is `uncertain` | The user resolves the entry on screen |
+| `audio-route` | D-07: the private headset endpoint is lost | The headset endpoint is active again |
+| `audio-focus` | D-10: transient focus loss | Focus is regained |
+| `user-mute` | The existing mute control | The user unmutes |
+
+Session replacement (row 6) and hang-up are not suspension reasons. They end the call.
+
+**Common invariant (S0).** Capture is open, and a new submission may be admitted or dispatched, only when **all** of the following hold:
+- the call is active
+- the pinned session is valid
+- the set of suspension reasons is empty
+- the D-04 guard admits the submission
+
+**Rules.**
+- **S1 Independence.** Each mechanism adds and removes only its own reason. Removing one reason never removes another. Returning to Listening is not an action any mechanism takes: Listening is simply the state when the set becomes empty.
+- **S2 Fencing.** Adding any reason increments the dispatch epoch (I4), so nothing captured earlier is dispatched later.
+- **S3 Deadlines.** Each timed reason keeps its own deadline: the outage limit for `connectivity` (OD-10) and 60 s for `audio-route` (OD-08). The first deadline that expires ends the call, with its reason. `unresolved-submission` has no deadline. It keeps its 60 s reminder.
+- **S4 Cues.** The "Reconnected" or "Headset reconnected" cue names what is still outstanding, for example "Reconnected. Still waiting for the headset" or "Reconnected. Your last message may not have arrived. Check the screen." The ready cue plays only when the set becomes empty.
+- **S5 Display.** The notification and the orb show the highest-priority reason that remains (`audio-route`, then `connectivity`, then `unresolved-submission`, then `audio-focus`, then `user-mute`). They are derived from the set and never stored separately.
+
+**Owner's sequence (regression test).**
+
+| Step | Event | Reasons after the step | Capture |
+|---|---|---|---|
+| 1 | The user submits a prompt | ∅ | Closed while the turn is in flight (normal) |
+| 2 | Connectivity is lost during dispatch, so delivery is uncertain | `connectivity`, `unresolved-submission` | Closed |
+| 3 | The earbuds disconnect | `connectivity`, `unresolved-submission`, `audio-route` | Closed. No speaker, no phone microphone |
+| 4 | Connectivity returns | `unresolved-submission`, `audio-route` | **Closed** |
+| 5 | The earbuds reconnect | `unresolved-submission` | **Closed.** "Your last message may not have arrived. Check the screen." |
+| 6 | The user resolves the entry on screen | ∅ | Open. Ready cue |
+
+**Tests (AUTO-SUSPEND).** A table-driven test over every ordering of adding and removing each pair and each triple of reasons, asserting S0 and S1 after every step. The owner's sequence above is a named regression test. RIG-02 runs the same sequence against the rig, with the headset steps simulated. T-DEV-09 runs it on the device.
+
+**Touch points:** `crates/voice-call-local/src/coordinator.rs` (stages, epoch, reason set), `rs/voice_chat/coordinator.rs:293-327` (receipt handling), `rs/voice_chat/transcript.rs:124-140` (binding), `rs/terminal_submissions.rs` (epoch-fenced cancellation of call-owned entries), and a Kotlin bridge call for the notification text "Reconnecting" (`kt/VoiceCallService.kt:305-310`, which today only `RealtimeVoice` uses).
 
 **Upstream candidate:** yes.
 
 ### Persistence contract
 
-Three stores hold conversation text. Each has a defined role.
+Three stores hold conversation text. Each has a defined role. All three are app-private storage, as the [storage policy](SECURITY-PRIVACY.md#storage-policy) permits.
 
 | Store | Where | What it holds | Visible in | Recovery |
 |---|---|---|---|---|
-| **Agent-side history** | The remote agent's own transcript on the host | Only submissions that reached the agent (`delivered`, `delivered-unmatched`, and `uncertain` if it actually arrived), with their replies | Chat View, the desktop terminal | Not applicable |
-| **Local voice-call history** | Upstream's bounded call transcript in voice history, on the device ("save a bounded call transcript … in voice history", DOC-CLAIM `docs/voice-chat.md:27-31`) | **Every** utterance with its submission ID and outcome label (`delivered`, `not sent – cancelled`, `not sent – agent was waiting for approval`, `not delivered`, `uncertain`), plus the spoken replies and notices | The call history screen | "Copy to composer" puts the text into the chat composer as a **draft**. Sending it needs an explicit tap. It is never queued automatically |
+| **Agent-side history** | The remote agent's own transcript on the host | Only submissions the agent consumed (`confirmed`, plus any `acknowledged-unconfirmed` or `uncertain` ones that actually arrived), with their replies | Chat View, the desktop terminal | Not applicable |
+| **Local voice-call history** | Upstream's bounded call transcript in voice history, on the device ("save a bounded call transcript … in voice history", DOC-CLAIM `docs/voice-chat.md:27-31`) | **Every** utterance with its submission ID and outcome label (`confirmed`, `sent – not confirmed`, `not sent – cancelled`, `not sent – agent was waiting for approval`, `not delivered`, `uncertain`), plus the spoken replies and notices | The call history screen | "Copy to composer" puts the text into the chat composer as a **draft**. Sending it needs an explicit tap. It is never queued automatically |
 | **Send queue** | Existing `TerminalSubmissionQueue` UI | `uncertain` entries until the user resolves them | The composer's queue | Upstream's existing "inspect, then restore" flow |
 
-- No microphone audio is stored in any of them (unchanged).
-- Retention of the local call history follows upstream's existing bound. The bounded call transcript currently holds 64 messages (DOC-CLAIM `docs/voice-chat.md:49-54`). If the bound would drop an undelivered utterance that the user has not seen, the oldest *delivered* entries are evicted first. That keeps AC-10.4.
-- **Tests:** AUTO-OUTCOME (a history entry for every outcome; eviction order), T-DEV-15 (end the call in each state, then check all three stores).
+No microphone audio is stored in any of them (unchanged).
+
+**Retention guarantee.** Retention is bounded. The design does not promise unlimited retention. What it does guarantee:
+
+| Situation | Behaviour |
+|---|---|
+| Recording | Each utterance is written to the local call history, with outcome `pending`, **before** it is dispatched. Its outcome is added when known. If that write fails, the utterance is **not dispatched**, and the user hears "Couldn't save your message, so it wasn't sent." Nothing reaches the agent without a local record |
+| Bound | Upstream's bound applies: the call transcript holds 64 messages (DOC-CLAIM `docs/voice-chat.md:49-54`; the exact unit is checked in phase 3). When it is full, entries are evicted in this order: first `confirmed` utterances and their replies, then notices, then `acknowledged-unconfirmed`, `cancelled`, `rejected` and `not-delivered` utterances, oldest first. `uncertain` entries are evicted last, and stay in the send queue until resolved whatever happens to the history |
+| Bound reached with only non-`confirmed` entries | The oldest is evicted anyway. The history shows "N older entries removed". The user is not told aloud |
+| Process death | Entries already recorded survive. An entry still `pending` at restart is shown as `outcome unknown – app stopped`, treated as `uncertain`, and never resent |
+| Storage exhausted | As for a failed write above: the utterance is not dispatched, and the user is told |
+| Explicit deletion | Deleting a call's history removes its entries from the device permanently. `uncertain` entries remain in the send queue until resolved. Nothing is deleted from the agent-side history |
+| Uninstall or app-data clear | All local stores are removed |
+
+**Tests:** AUTO-OUTCOME (a history entry recorded before dispatch for every outcome; eviction order, including a full history of non-`confirmed` entries; a pending entry at restart; a failed history write blocks dispatch), T-DEV-15 (end the call in each state, then check all three stores).
 
 ## D-04 Approval guard
 
@@ -208,9 +271,9 @@ So the protocol is enough to **refuse in every state the app can observe**, but 
 | Class | Definition | Voice send |
 |---|---|---|
 | **Known-ready** | Status `Idle` or `Done`, host Connected, Synced and Fresh, the status was observed in the current runtime generation, and the live reader finds no interaction prompt | Allowed |
-| **Known-busy** | Status `Working`, with the same freshness conditions and no live prompt | Allowed, because this is how barge-in during agent work is delivered. The race risk is highest here, because a working agent may raise a prompt at any moment, so the final checks below also apply. The policy is confirmed by the owner (OD-19) |
+| **Known-busy** | Status `Working`, with the same freshness conditions and no live prompt | Allowed, because this is how barge-in during agent work is delivered. The race risk is highest here, because a working agent may raise a prompt at any moment, so the final checks below also apply. **Decided by the owner** (OD-19) |
 | **Known-blocked** | Status `Blocked`, **or** the live reader finds any menu, question or terminal prompt | **Refused** |
-| **Unknown** | Status `Unknown`, no status reported, or the live reader returns an error | **Refused (fail safe)** |
+| **Unknown** | Status `Unknown`, no status reported, the live reader returns an error, or the agent kind is not on the coverage allowlist | **Refused (fail closed)** |
 | **Stale** | Host not Connected, Synced and Fresh, a status from an earlier runtime generation, or the call is Recovering | **Refused (fail safe)**. Covered by D-03 Recovering |
 
 ### Check points
@@ -228,23 +291,57 @@ All three run inside `voice_submission_current` and the dispatch path (`rs/host_
 - The call stays in Listening. Repeat refusals are limited to one message every 30 s.
 - **There is no voice approval path.** Approvals happen only through the existing chat controls or the terminal.
 
-### Documented limitation
+### Documented limitation: two race windows
 
-- A prompt that appears after check 3 and before the write reaches the pane can still receive the text. In many TUIs a single typed character such as `y` or `1` selects a menu option.
-- The window is about one SSH round trip plus Herdr processing (ASSUMPTION). It is **measured** in RIG-03 and B-08 and recorded in [SECURITY-PRIVACY.md](SECURITY-PRIVACY.md#identified-risks) (S1, S2).
-- Closing the window fully needs a protocol change: a conditional send in Herdr, for example `pane.send_text` with an expected status or screen generation. That is an upstream Herdr feature request, outside the MVP. If the owner does not accept the residual risk, OD-19 decides.
+The checks act on **observed** state. Two delays separate what the app last observed from what the pane actually does with the input:
+
+- **State-propagation delay:** the time from a prompt appearing on the host to the app observing it, as `Blocked` or a live prompt. A prompt that exists but has not yet reached the app is invisible to every check.
+- **Check-to-effect delay:** the time from the app's last check to the write taking effect in the pane, about one SSH round trip plus Herdr processing (ASSUMPTION).
+
+Together they leave two windows:
+
+| Window | Between | What can go wrong |
+|---|---|---|
+| **W1 insertion** | Check 2 and the text arriving in the pane | The prompt receives the **characters themselves**. In many TUIs one typed character, such as `y`, `1` or `a`, selects an option with no Enter at all. So the danger begins at insertion, not only at Enter |
+| **W2 Enter** | Check 3 and Enter arriving in the pane | The prompt receives Enter, which may accept its default option |
+
+Each window is the propagation delay plus the check-to-effect delay for that step. Both delays are **measured separately** (PT-19 and PT-20), on the rig and against the owner's agents (RIG-03, B-08), and recorded in [SECURITY-PRIVACY.md](SECURITY-PRIVACY.md#identified-risks) (S1 and S2).
+
+**Dangerous interleavings are exercised only on disposable, non-destructive test agents.** On the rig, the scripted agent's prompts only record which option the input selected, and nothing else happens. When B-08 and RIG-03 use real agent kinds (Claude Code, Codex), they run in a throw-away container with a scratch repository and no credentials. The prompted action is harmless, for example creating an empty file. The test raises a prompt at a scheduled delay after the app's check, sweeping the delay across W1 and W2, and records how often the inserted characters or the Enter were taken as an answer.
+
+**Owner decision (OD-19, partly decided).** Voice sends while `Working` are allowed, with the checks. Unsupported, unknown and stale states fail closed. The residual risk of W1 and W2 is **not accepted** until it has been measured and its practical consequences are understood. It stays an open owner decision, and acceptance of AC-09.6 waits for it.
+
+### Supported agent kinds and prompt mechanisms
+
+Voice submission is **prohibited** unless coverage has been established:
+
+- The app keeps a **coverage allowlist** of agent kinds. An agent kind is added only when B-08 and RIG-03 show that **every** prompt mechanism it is known to use produces `Blocked` or a live prompt that the reader recognises.
+- For a pane whose agent kind is not on the allowlist, or cannot be identified, voice submission is **refused at admission**: "Voice isn't enabled for this agent yet. Use the screen." The refusal is recorded as `rejected`. Chat and the terminal stay available.
+- A mechanism found later that the app cannot detect removes its agent kind from the allowlist until it is covered.
+- Limitation: within an allowed agent kind, a mechanism nobody has seen yet cannot be detected by definition. That is part of the residual risk under OD-19.
+
+### Upstream proposal: conditional submission in Herdr
+
+Closing W1 and W2 needs Herdr to check the condition **at the point of execution**, against its own authoritative state, rather than relying on the client's possibly stale observation. A proposal for upstream Herdr, useful to every remote and automated client:
+
+- An optional precondition on `pane.send_text` and `pane.send_keys`, for example `expect: { agent_status: ["idle", "done", "working"], no_interaction_prompt: true, screen_generation: <n> }`.
+- The Herdr server evaluates it atomically with the write, under its own pane lock, using its own agent-status detection and screen state. If it does not hold, the server writes nothing and returns `precondition_failed` with the current state.
+- A combined "insert text and Enter" operation, evaluated once, removes the separate W2.
+- Honest limit: this is only as authoritative as Herdr's own detection. A prompt the agent draws after Herdr's evaluation but before the agent reads its input remains a smaller residual.
+
+This is filed as a Herdr issue or Discussion after the phase 2 measurements, with the measured windows as evidence. It is **not** an MVP dependency. If Herdr adopts it, D-04 uses it when the host advertises the capability.
 
 ### Coverage
 
 The owner's review notes that passing one Claude Code or Codex permission prompt does not prove that every permission mechanism is protected. So:
 - B-08 inventories every prompt mechanism of every agent kind the owner uses: Claude Code tool permission menus, plan approval, Codex approval and sandbox prompts, `AskUserQuestion`-style questions, a shell `read -p` y/n prompt in a pane, and any others the owner's agents show.
 - B-08 records whether each one produces `Blocked` or a live prompt.
-- A mechanism that produces neither is listed as **unprotected**, and is closed by OD-19 or by a Herdr-side status fix.
+- A mechanism that produces neither is listed as **unprotected**. Its agent kind stays off the coverage allowlist (below) until a Herdr-side status fix or a reader change covers it.
 
 ### Tests
 
 - **AUTO-GUARD:** a matrix of every status class against each of the three check points. Status transitions are injected between admission and insertion, and between insertion and Enter.
-- **RIG-03:** scripted prompts of each mechanism type; transitions forced at each stage; the residual window measured.
+- **RIG-03:** scripted prompts of each mechanism type; transitions forced at each stage; prompts swept across W1 and W2; propagation (PT-19) and check-to-effect (PT-20) delays measured separately; agent kinds outside the allowlist refused.
 - **T-DEV-14:** the owner's real agents.
 
 **Upstream candidate:** yes.
@@ -259,7 +356,9 @@ The owner's review notes that passing one Claude Code or Codex permission prompt
   - "Reconnected."
   - "Your last message was not sent."
   - "Your last message may not have arrived. Check the screen."
-  - "Sent, but I couldn't find the reply."
+  - "Sent, but I couldn't confirm the agent received it."
+  - "Couldn't save your message, so it wasn't sent."
+  - "Voice isn't enabled for this agent yet."
   - "The agent is waiting for your approval…"
   - "Call ended: <reason>."
 - Cues play only through the call's private output. They are registered as speaker output, so the echo guard (`crates/voice-call-local/src/echo.rs`) cannot take them for user speech.
@@ -305,9 +404,9 @@ The owner's review notes that passing one Claude Code or Codex permission prompt
 - When the private endpoint is lost, **suspend**: the microphone is muted, playback is paused, and the notification reads "Waiting for headset". Touch points: `kt/VoiceTelecomCall.kt:109-126`, `kt/VoiceCallService.kt:53-59`.
 - **Never play on the speaker or the earpiece, and never capture from the phone microphone while suspended.**
   - Under Telecom the route may move to the earpiece, so keep the call muted and request the Bluetooth endpoint again (`requestEndpointChange`).
-  - Entering suspend starts a new dispatch epoch (D-03 invariant I4).
+  - Suspending adds the `audio-route` reason, which starts a new dispatch epoch (D-03, S2).
 - Wait up to **60 s**, using `RECOVERY_TIMEOUT_MS` (SOURCE `kt/VoiceCallService.kt:276`).
-  - If the earbuds return: "Headset reconnected", then Listening.
+  - If the earbuds return: remove `audio-route` and say "Headset reconnected". The call listens again only if no other reason remains ([composed recovery](#composed-recovery-suspension-reasons)).
   - If not: end the call with upstream's message.
 - **Tests:** JVM tests next to `VoiceTelecomCallTest` and `VoiceFocusPolicyTest`. Then T-DEV-07.
 
@@ -356,9 +455,21 @@ The UI also hides each of these, but only as a convenience.
   - The OpenAI code is not isolated. `oai-rt-rs` and `voice-call-openai` are unconditional dependencies (`rust/Cargo.toml:20,43`).
   - Besides the dedicated `openai_stt`, `openai_tts` and `realtime_voice/` modules, **16 shared files** reference them. Among them are `voice_session.rs`, `speech_backend.rs`, `host_runtime.rs`, `agent_sessions.rs`, `voice_handoff.rs`, `voice_chat/transcript.rs`, `host_runtime/realtime_agent/*` and `reverse_control/voice*.rs`.
 - **Plan:**
-  - Put the OpenAI code behind a default-on Cargo feature, `openai`, and gate its UniFFI exports. SwarmMaster builds with the feature off (the `local-only` feature implies it).
-  - The JS layer hides the provider when the export is absent. D-08 already hides it.
-  - CI checks: `cargo tree` shows no `oai-rt-rs`, and the profile APK contains no `api.openai.com`.
+  - Put the OpenAI code behind a Cargo feature, `openai`, in the default feature set, and gate its UniFFI exports. The JS layer hides the provider when the export is absent. D-08 already hides it.
+  - **Feature semantics.** Cargo features are additive, so `local-only` cannot switch `openai` off. The two build variants are therefore defined explicitly:
+
+    | Variant | Cargo invocation | Contents |
+    |---|---|---|
+    | **Full** | The existing default features (upstream behaviour unchanged) | OpenAI included. `local-only` not set |
+    | **Local-only** | `--no-default-features --features local-only`, re-listing any other default feature explicitly | OpenAI excluded. Boundary refusals (D-08) active |
+
+  - **Incompatible combinations.** `local-only` together with `openai` is rejected at compile time with `compile_error!` under `#[cfg(all(feature = "local-only", feature = "openai"))]`, because Cargo cannot express mutual exclusion. Before D-16 exists (or after a no-go), the `openai` feature does not exist and `local-only` only activates D-08's refusals.
+  - **Build script.** `build-android.sh` chooses the variant from `SWARMMASTER_LOCAL_ONLY` (D-08), so the APK and the Rust library cannot disagree. Gradle passes the same value to `BuildConfig` and JS.
+  - **CI for both variants (AUTO-FEATURES):**
+    - build and run the Rust tests for the full variant and for the local-only variant
+    - `cargo tree --target aarch64-linux-android --no-default-features --features local-only -e normal` lists neither `oai-rt-rs` nor `voice-call-openai`, and `cargo tree -i oai-rt-rs` with the same flags finds nothing
+    - a build with both `local-only` and `openai` is expected to fail
+    - the local-only APK contains no `api.openai.com` (AUTO-STATIC)
 - **F-08 feasibility check:** a spike of at most 2 days that turns the feature off and makes the crate compile. Record the number of `cfg` sites, the files touched and the tests affected.
   - **Go:** about 30 or fewer gated sites, no change to shared behaviour, and Tier 0 green. D-16 is then built in phase 3.
   - **No-go:** keep D-08's boundary refusal for the MVP, and treat D-16 as a requirement before distribution. The owner confirms this under OD-09.
@@ -375,7 +486,7 @@ The UI also hides each of these, but only as a convenience.
 
 **Serves:** GAP-07. MVP-04 (AC-04.5), MVP-05.
 
-Built only if a navigation prompt or the focus probe ends a Telecom-build call (B-07 or T-DEV-09). It reuses the OpenAI suspend and resume contract (`kt/VoiceCallService.kt:157-161`, `docs/voice-audio-interruptions.md`) through a new Local suspend entry point (`rs/voice_session.rs`, `rs/voice_chat.rs`). A suspension starts a new dispatch epoch (I4).
+Built only if a navigation prompt or the focus probe ends a Telecom-build call (B-07 or T-DEV-09). It reuses the OpenAI suspend and resume contract (`kt/VoiceCallService.kt:157-161`, `docs/voice-audio-interruptions.md`) through a new Local suspend entry point (`rs/voice_session.rs`, `rs/voice_chat.rs`). The suspension is the `audio-focus` reason of [composed recovery](#composed-recovery-suspension-reasons): it starts a new dispatch epoch, and regaining focus removes only that reason.
 
 ## D-11 Wake health probes on network change (conditional)
 
@@ -393,7 +504,7 @@ If B-05 or T-DEV-08 records a false trigger, do not register the accelerometer l
 
 **Serves:** GAP-13. MVP-09 (AC-09.5).
 
-If RIG-03, RIG-04 or E2E-01 shows calls ending with "Another input replaced the matched agent turn", stop correlating that turn instead of failing the call (`rs/voice_chat.rs`, turn matching). Record the outcome `delivered-unmatched`, announce it, and return to Listening. Nothing is resent.
+If RIG-03, RIG-04 or E2E-01 shows calls ending with "Another input replaced the matched agent turn", stop correlating that turn instead of failing the call (`rs/voice_chat.rs`, turn matching). Record the outcome `acknowledged-unconfirmed`, announce it, and return to Listening. Nothing is resent.
 
 ## D-14 Distribution identity (before any distribution)
 
@@ -423,9 +534,9 @@ Each contingency is recorded so that a failed feasibility observation does not s
 | C-1 | B-02: the reference phone has no on-device recogniser that accepts `EXTRA_AUDIO_SOURCE` segmented sessions, or it times out during long silences | App-bundled streaming offline recogniser, for example a sherpa-onnx streaming transducer (Apache-2.0, tens of MB at int8), fed from the existing `AudioRecord` and PCM ingress. New native dependency, model download and licence notices | L | Potentially essential |
 | C-2 | B-03: Telecom does not route the earbud microphone | Explicit `AudioManager.setCommunicationDevice()` in `MODE_IN_COMMUNICATION` for capture (`kt/VoiceMediaAudio.kt` and the patched recogniser's `AudioRecord`). Not `startBluetoothSco()`, which is deprecated | M | Potentially essential |
 | C-3a | B-06: silence alone cannot meet PT-10, PT-11 and PT-02 | **Smart Turn v3**, upstream's completion-aware end-of-turn model, which upstream compiled out for performance (SOURCE commit `5213494b`). Enabling it takes the existing `smart-turn` Cargo feature (`rust/Cargo.toml:14`), a feature argument in `build-android.sh`, and restoring the `SmartTurnSetting` entry (DOC-CLAIM `docs/voice-chat.md:242-246`). Model: 32 MB, FP32 on CPU, explicit hash-checked download (exception E1). The **feasibility spike** in phase 2 builds this on a branch that is not merged and measures it on the owner's speech. Whether Smart Turn waits longer when an utterance is incomplete, up to a bound, is ASSUMPTION until the spike measures it | M | **Potentially essential** |
-| C-3b | C-3a fails, or is too slow or too costly in power | Silence plus a spoken explicit end: a long maximum silence (for example 10 s), and a short keyword such as "send" that ends the turn at once. The keyword is stripped from the prompt. This is an interaction change, so OD-17 decides | M | Fallback |
+| C-3b | C-3a fails, or is too slow or too costly in power | Silence plus a spoken explicit end: a long maximum silence (for example 10 s), and a short, **configurable** end-of-turn phrase such as "send" that ends the turn at once. The phrase is stripped from the prompt. The fallback chosen by the owner if C-3a misses its targets (OD-17, decided) | M | Fallback |
 | C-4 | B-05 or E2E-01: the recogniser stops while JS is suspended | A native effect executor for recogniser restarts, which upstream names as the missing piece (DOC-CLAIM `docs/voice-chat.md:163-170`) | L | Potentially essential |
-| C-5 | B-04: hands-free barge-in is unavailable or unreliable on the reference device with earbuds. Today barge-in monitoring is enabled only when `AcousticEchoCanceler.isAvailable()` (SOURCE `src/services/composerSpeechInput.ts:117-120`, patch `:139`). Otherwise only the Skip button works, which breaks hands-free use | Resolution path, smallest first. **C-5a:** when the active route is a Bluetooth call headset, allow barge-in monitoring without the platform canceller. The headset does its own echo cancellation in HFP or LE call mode (ASSUMPTION), and the Rust text echo guard stays on. A small change to the gating and the capture source. **C-5b:** tune the interruption thresholds (`INTERRUPTION_*` in `crates/voice-call-local/src/input.rs:8-10`) if attempts are being missed. **C-5c:** a software echo canceller with the playback reference, for example an existing AEC library. This is custom acoustic echo cancellation and is **not** planned now. It is the path if C-5a and C-5b fail. A degraded fallback, an earbud tap to stop speech, is **not** hands-free speech interruption and would need an explicit owner waiver (OD-18) | a: S–M, b: S, c: L | **Potentially essential.** Tested in phase 2, not at acceptance |
+| C-5 | B-04: hands-free barge-in is unavailable or unreliable on the reference device with earbuds. Today barge-in monitoring is enabled only when `AcousticEchoCanceler.isAvailable()` (SOURCE `src/services/composerSpeechInput.ts:117-120`, patch `:139`). Otherwise only the Skip button works, which breaks hands-free use | Resolution path, smallest first. **C-5a:** when the active route is a Bluetooth call headset, allow barge-in monitoring without the platform canceller. The headset does its own echo cancellation in HFP or LE call mode (ASSUMPTION), and the Rust text echo guard stays on. A small change to the gating and the capture source. **C-5b:** tune the interruption thresholds (`INTERRUPTION_*` in `crates/voice-call-local/src/input.rs:8-10`) if attempts are being missed. **C-5c:** a software echo canceller with the playback reference, for example an existing AEC library. This is custom acoustic echo cancellation and is **not** planned now. It is the path if C-5a and C-5b fail. An earbud tap to stop speech may be offered as an **additional** control, but never as a replacement: the owner has decided that speaking to interrupt is fundamental (OD-18, decided) | a: S–M, b: S, c: L | **Potentially essential.** Tested in phase 2, not at acceptance |
 
 ## Explicitly not done
 
@@ -454,7 +565,7 @@ Each of these was considered and rejected under brief section 5:
 | MVP-03 | D-02, D-05, D-12, C-3a/b, C-5 |
 | MVP-04 | D-01, D-07, D-10, D-15, C-2 |
 | MVP-05 | D-07, D-09, D-10, D-12, C-4 |
-| MVP-06 | D-03, D-05, D-11 |
+| MVP-06 | D-03 (delivery states, composed recovery), D-04 (via S0), D-05, D-07, D-10, D-11 |
 | MVP-07 | D-01, D-08, D-16, D-17 |
 | MVP-08 | None. Upstream kept, and changed only for a reproduced defect |
 | MVP-09 | D-04, D-06, D-13 |

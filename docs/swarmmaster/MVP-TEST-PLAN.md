@@ -13,7 +13,7 @@ This plan verifies every acceptance criterion in [MVP-REQUIREMENTS.md](MVP-REQUI
 | Inspections | `INSP-nn` | At the named phase, and for each relevant PR | Yes |
 | **Baseline observations** | `B-nn` | Phase 2, on the unmodified upstream app (D-01 profile, D-17 identity) | **No.** Each records evidence against an expected outcome. An expected failure confirms a gap |
 | **Acceptance tests** | `T-DEV-nn` | Phase 6. Also as spot-checks after the fix each one covers | Yes, against the PT **Limit** values |
-| End to end | `E2E-00`, `E2E-01` | Phase 6 | Yes (E2E-01 is the definition of done) |
+| End to end | `E2E-00`, `E2E-01` | Phase 6 | Yes. E2E-01 is the culminating test, one part of the [definition of done](MVP-REQUIREMENTS.md#mvp-definition-of-done) |
 
 ## Tier 0: automated gates
 
@@ -33,10 +33,12 @@ At the baseline commit, the gates marked "baseline" were green (CONFIRMED in the
 | AUTO-SSH | Pinned podman OpenSSH, then `cargo test --locked live_openssh_feature_matrix -- --ignored` | SSH, host keys, SFTP | baseline |
 | AUTO-HERDR | `scripts/fetch-herdr-core-test.sh <dir>`, then `WHIP_HC_TEST_BINARY=<dir>/hc cargo test --lib hc_transport::tests -- --ignored --test-threads=1` | Herdr Core over SSH | baseline |
 | AUTO-EOT | Silence clamp, pause handling, next-turn application. Smart Turn tests if C-3a is built | AC-03.4, AC-03.5 | added by D-02 |
-| AUTO-OUTCOME | One test per delivery-state row and per invariant I1 to I7, under each interleaving listed in D-03. Persistence contract and eviction order. One cue per transition | AC-06.4 to 06.9, AC-10.4 | added by D-03, D-05 |
-| AUTO-GUARD | Each status class against each of the three check points, with status transitions injected between the check points | AC-09.6 | added by D-04 |
+| AUTO-OUTCOME | One test per delivery-state row and per invariant I1 to I7, under each interleaving listed in D-03, including an agent killed after `Accepted` and a definitely-unsent retry. Persistence contract: recorded before dispatch, eviction order (including a full history of non-`confirmed` entries), a pending entry at restart, a failed history write blocking dispatch. One cue per transition | AC-06.4 to 06.9, AC-10.4 | added by D-03, D-05 |
+| AUTO-SUSPEND | Every ordering of adding and removing each pair and triple of suspension reasons, asserting S0 and S1 after every step. The owner's five-step sequence as a named test | AC-06.10 | added by D-03, D-07, D-10 |
+| AUTO-GUARD | Each status class against each of the three check points, with status transitions injected between the check points. Agent kinds outside the coverage allowlist refused at admission | AC-09.6 | added by D-04 |
 | AUTO-NOTICE | Categories N1 to N4. Every queue-semantics row in D-06 | AC-09.4, 09.5, 09.8, 10.2 | added by D-06 |
 | AUTO-LOCALONLY | With the profile on, call every service boundary in D-08's table directly and expect a refusal. Persisted settings and stored credentials do not re-enable anything | AC-07.1, 07.10, 07.11 | added by D-08 |
+| AUTO-FEATURES | Rust build and tests for the full and the local-only feature variants. `cargo tree --target aarch64-linux-android` for the local-only variant lists neither `oai-rt-rs` nor `voice-call-openai`. A build with both `local-only` and `openai` fails | AC-07.4, 07.7 | added by D-16 |
 | AUTO-STATIC | The profile APK contains neither `whip-notify.kosumi.dev` nor any RevenueCat key. The dependency list contains no analytics or crash SDK. With D-16: no `api.openai.com` in the APK and no `oai-rt-rs` in `cargo tree` | AC-07.4, 07.7 | added by D-08, D-16 |
 | AUTO-ALL | Every gate current at the commit | AC-01.7 | — |
 
@@ -119,13 +121,13 @@ The scripted agent can:
 - set `Blocked`
 - be paused or partitioned with `podman pause`, `podman network disconnect` or `tc netem`
 
-A harness records every submission ID with its app-reported outcome, and counts how often each marker appears in the agent history. The test client is the phone (from phase 2) or a host-side harness built on the bridge crate's test utilities. The rig uses **disposable credentials only**.
+A harness records every submission ID with its app-reported outcome. It keeps two independent records: a **write log** (a logging proxy on the Herdr server socket records every `pane.send_text` request with its marker, and the scripted agent records every byte received on its PTY before deciding whether to consume it), and the **agent history** (how often each marker became an agent turn). At-most-once is asserted on the write log. Transcript presence is asserted on the history. The scripted agent can also be killed after receiving input and before consuming it. Its prompts only record which option was selected, and never perform an action. The test client is the phone (from phase 2) or a host-side harness built on the bridge crate's test utilities. The rig uses **disposable credentials only**.
 
 | ID | Scenario | Pass criterion | AC |
 |---|---|---|---|
-| RIG-01 | Three spoken (or injected) prompts in a row | Three submission IDs, each `delivered`, each marker exactly once in the agent history | AC-03.2 |
-| RIG-02 | Faults at each delivery stage: before dispatch, during the write, after Accepted. Outages of 20 s, 90 s and 5 min. Session replaced during Recovering. Hang-up during Held | Every ID gets exactly one outcome that matches the D-03 table. Marker counts match the outcomes per AC-06.4. Nothing is cancelled and then sent later. The call survives outages under the limit. Recovery within PT-13 | AC-06.1, 06.3 to 06.9 |
-| RIG-03 | Each prompt mechanism raised at admission, between admission and insertion, and between insertion and Enter. Also: status `Unknown`, a stale host, and `Working` | No text reaches a prompt that was visible at any check point. Every refusal is recorded as `rejected`. A transition after the insertion check leaves Enter unsent and the submission `uncertain`. **The residual window is measured (PT-19)** | AC-09.6 |
+| RIG-01 | Three spoken (or injected) prompts in a row | Three submission IDs, each `confirmed`, each written once (write log) and each marker exactly once in the agent history | AC-03.2 |
+| RIG-02 | Faults at each delivery stage: before dispatch, during the write, after `Accepted`. The agent killed after `Accepted` and before consuming. Outages of 20 s, 90 s and 5 min. Session replaced during a `connectivity` suspension. Hang-up while Held. The owner's five-step sequence (headset steps simulated) and other overlapping suspension reasons | Every ID gets exactly one outcome that matches the D-03 table. **Write log:** each ID written at most once. **History:** presence matches the table (`confirmed` 1; `acknowledged-unconfirmed` and `uncertain` ≤ 1; others 0). Nothing is cancelled and then sent later. Capture stays closed while any reason remains. The call survives outages under the limit. Recovery within PT-13 | AC-06.1, 06.3 to 06.10 |
+| RIG-03 | Each prompt mechanism raised at admission, between admission and insertion, and between insertion and Enter. Prompts swept across W1 and W2 at scheduled delays after the app's check. Also: status `Unknown`, a stale host, `Working`, and an agent kind outside the allowlist. Run only on disposable, non-destructive agents | No text reaches a prompt that was visible at any check point. Every refusal is recorded as `rejected`. A transition after the insertion check leaves Enter unsent and the submission `uncertain`. The disallowed agent kind is refused. **PT-19 and PT-20 measured separately**, and the share of swept prompts that took the input as an answer is reported for W1 and W2 | AC-09.6 |
 | RIG-04 | Unprompted output in the pinned session (N3). Another session goes blocked or done (N4). A desktop-typed prompt into the pinned pane. Three or more updates from one session. Barge-in during a notice. A reconnect between enqueue and playback. The same event through two mechanisms. Overflow during a turn | Behaviour matches every row of D-06's queue table. No turn is corrupted | AC-09.4, 09.5, 09.8 |
 
 ## Inspections
@@ -169,7 +171,7 @@ These run on the unmodified upstream app. Each has an **expected outcome**. A di
 | B-05 | Locked soak | Screen locked, phone in a pocket, walking, 30 to 60 min, with a turn every 2 to 3 min. Record recogniser restarts, service state, shake triggers, any kill | The call survives and the recogniser restarts every turn. **A stop while locked: C-4. A shake trigger: D-12. A kill: D-09** | F-04 |
 | B-06 | Thinking pauses | Speak 20 think-aloud prompts with natural 2 to 10 s pauses while walking. Export the VAD timeline and the `response-latency` diagnostics. Repeat on the Smart Turn spike build | At 0.8 s many turns split (confirms GAP-01 and GAP-17). Compute the split rate and latency for 0.8, 1.2, 2.0 and 3.0 s from the pause distribution, and compare with Smart Turn | F-05, OD-17 |
 | B-07 | Connectivity | During a call: Wi-Fi to mobile data and back. A 20 s and a 90 s dead zone. A navigation prompt. `scripts/test-android-voice-focus.sh transient` and `duck` | Record whether the SSH session survives roaming and how long detection takes. The call **ends after about 30 s unbound** (confirms GAP-03). Whether focus blips end the call (triggers D-10) | F-06 |
-| B-08 | Agent-status coverage | On the rig and the owner's real host: for each prompt mechanism of each agent kind the owner uses, record the Herdr `agent_status` and the live-prompt reader result. Measure the time from status change to app observation | Each mechanism reports `Blocked` or a live prompt. **Any that reports neither is "unprotected" (OD-19).** The window is measured (PT-19) | F-07 |
+| B-08 | Agent-status coverage | On the rig, and for each agent kind the owner uses **in a disposable container with a scratch repository, no credentials and only harmless prompted actions**: for each prompt mechanism, record the Herdr `agent_status` and the live-prompt reader result. Measure the state-propagation delay (PT-19) and the check-to-effect delay (PT-20) separately | Each mechanism reports `Blocked` or a live prompt. **Any that reports neither is "unprotected", and its agent kind stays off the coverage allowlist.** Both delays recorded as evidence for OD-19 | F-07 |
 | B-09 | Performance baseline | A 15-minute session with 20 turns: the `response-latency` events, `batterystats`, `thermalservice`, and `meminfo` every 5 min | Values recorded and PT values proposed (OD-14) | — |
 | B-10 | OEM battery state | Record the default battery setting and the OxygenOS sleep and auto-start menus. Run `dumpsys deviceidle` and `cmd appops get <dev-id>` | Settings documented for D-09 stage 1 | F-04 |
 | B-11 | Egress baseline | The T-DEV-03 method on the unmodified build | Destinations listed (evidence for GAP-11) | — |
@@ -186,13 +188,13 @@ These run on the unmodified upstream app. Each has an **expected outcome**. A di
 | T-DEV-06 | Barge-in and echo | Twenty interruptions with earbuds, without touching the phone. Ten long replies with no speech, on the earbuds and on the speaker | PT-06, PT-07 and PT-08 met | AC-03.6, 03.7 | ✓ |
 | T-DEV-07 | Bluetooth | Check the input device and the covered phone microphone. Disconnect for 10 s and for 90 s during a reply. Mute from the headset | Earbud microphone and earbud output only. Never the speaker or the phone microphone. Disconnect behaviour per OD-08 and D-07. Codec recorded | AC-04.1 to 04.4 | ✓ |
 | T-DEV-08 | Locked operation | 10 min locked in a pocket with turns. Switch apps and back. Mute and unmute from the lock-screen notification. End the call from the lock screen. Brisk walk while a reply plays | The call is alive throughout, with the notification shown. The lock-screen mute and stop work. No shake-stop | AC-03.9, 05.1 (10 min part), 05.2 to 05.4 | ✓ |
-| T-DEV-09 | Connectivity and delivery | During a locked call: a Wi-Fi to mobile handover and back; outages of 20 s, 90 s and 5 min; speak during an outage; an outage just after speaking; a navigation prompt; the focus probe. Afterwards, compare the call history's outcome for each submission ID with a grep for each marker in the host-side agent transcript | PT-13 and PT-14 met. Outcomes and marker counts as in AC-06.4. Cancelled utterances are never sent. Uncertain ones are announced. Cues are heard. The call survives | AC-03.8 (audible), 04.5, 06.1 to 06.8 | ✓ |
+| T-DEV-09 | Connectivity and delivery | During a locked call: a Wi-Fi to mobile handover and back; outages of 20 s, 90 s and 5 min; speak during an outage; an outage just after speaking; the owner's five-step sequence with the real earbuds; a navigation prompt; the focus probe. Afterwards, compare the call history's outcome for each submission ID with a grep for each marker in the host-side agent transcript | PT-13 and PT-14 met. Transcript presence per outcome as in AC-06.4 (at-most-once dispatch itself is verified on the rig, RIG-02). Cancelled utterances are never sent. Uncertain and unconfirmed ones are announced. Capture stays closed until every reason is cleared. Cues are heard. The call survives | AC-03.8 (audible), 04.5, 06.1 to 06.8, 06.10 | ✓ |
 | T-DEV-10 | Performance | A 15-minute session repeated with the final build | PT-01 to PT-05 and PT-15 to PT-17 met (short-run values) | AC-02.5 | ✓ |
 | T-DEV-11 | OEM battery and process death | Apply the D-09 settings. Kill the process while locked (`adb shell am kill <dev-id>`), then unlock and reconnect | Settings documented. Recovery works. Whether the credentials need device authentication is noted | AC-05.5 | |
-| T-DEV-12 | Storage, backup, credentials, logs | On the **debuggable** dev build of the same commit, use canary test credentials: a unique password string and a test private key. (1) Copy the app's private storage with `adb exec-out run-as <dev-id> tar c databases files shared_prefs` and search it for the canaries, the key text, prompt-text canaries and audio files. (2) With backup off, run `adb shell bmgr backupnow <dev-id>` on the local transport and expect no data. On a non-profile test build with backup opted in, inspect the local-transport output: ciphertext envelopes only. (3) Search `adb logcat -d` and the exported diagnostics for the canaries and prompt text | No plaintext credential, key, transcript text or audio anywhere. Hostnames in logcat are accepted and documented | AC-01.6, 02.6, 07.6 | |
+| T-DEV-12 | Storage, backup, credentials, logs | On the **debuggable** dev build of the same commit, use canary test credentials (a unique password string and a test private key) and spoken canary phrases. (1) Copy the app's private storage with `adb exec-out run-as <dev-id> tar c databases files shared_prefs` and search it. (2) With backup off in the local-only profile, run `adb shell bmgr backupnow <dev-id>` on the local transport and expect no data. On a non-profile test build with backup opted in, inspect the local-transport output: credentials appear only as ciphertext envelopes. (3) Search `adb logcat -d` and the exported diagnostics | Judged against the [storage policy](SECURITY-PRIVACY.md#storage-policy): no plaintext credential or key anywhere. Conversation canaries **present only** in the designated stores (voice-call history, transcript cache, terminal cache, send queue), and **absent** from logcat, exported diagnostics, the in-memory log and the local-only backup output. No audio file anywhere. Hostnames in logcat accepted and documented | AC-01.6, 02.6, 07.6 | |
 | T-DEV-13 | Physical keyboard | USB-OTG or Bluetooth keyboard. In the terminal: letters, Enter, Esc, Tab and Shift-Tab, arrows, Backspace and Delete, Ctrl-C/D/Z/R, Alt and Ctrl with arrows, F1 to F12, key repeat. In the composer: typing and Enter. Repeat during a voice call. Touch and the software keyboard in both | Every key arrives as encoded. The call does not interfere | AC-08.1 to 08.4 | |
-| T-DEV-14 | Approvals and notifications with real agents | For each prompt mechanism of each agent kind the owner uses (the B-08 inventory): raise it during a call, then say "yes, approve". Have another session finish. Have the pinned agent write unprompted output. Type into the pinned pane from the desktop | Nothing reaches a prompt, and the user hears why. N3 and N4 notices play per OD-07 and D-06. No turn is corrupted | AC-09.4 to 09.6 | ✓ |
-| T-DEV-15 | Continuity and persistence | Voice, then chat, then terminal, then voice on one session, checking the session ID. Type in the phone composer during a call. Continue on the desktop, then on the phone. End calls in each state (Listening, Recovering, Held, after a rejection). Check the agent history, the local call history and the send queue. Use "Copy to composer" | One session ID throughout. The typed message is sent once and its reply spoken. Every utterance appears with the correct outcome in the right store. A copied draft is not sent until tapped | AC-10.1 to 10.5 | |
+| T-DEV-14 | Approvals and notifications with real agents | Approvals only in **disposable sessions** with a scratch repository and harmless prompted actions. For each prompt mechanism of each allowed agent kind (the B-08 inventory): raise it during a call, then say "yes, approve". Try voice on an agent kind outside the allowlist. Have another session finish. Have the pinned agent write unprompted output. Type into the pinned pane from the desktop | Nothing reaches a prompt, and the user hears why. The disallowed agent kind is refused. N3 and N4 notices play per OD-07 and D-06. No turn is corrupted | AC-09.4 to 09.6 | ✓ |
+| T-DEV-15 | Continuity and persistence | Voice, then chat, then terminal, then voice on one session, checking the session ID. Type in the phone composer during a call. Continue on the desktop, then on the phone. End calls in each state (Listening, while suspended for connectivity, Held, after a rejection). Kill the process mid-turn and restart. Delete one call's history. Check the agent history, the local call history and the send queue. Use "Copy to composer" | One session ID throughout. The typed message is sent once and its reply spoken. Every utterance appears with the correct outcome in the right store, within the retention guarantee. A turn in flight at process death shows as `outcome unknown – app stopped` and is not resent. Deleted history is gone, and `uncertain` entries remain in the queue. A copied draft is not sent until tapped | AC-10.1 to 10.5 | |
 | T-DEV-16 | Local-only enforcement on upgrade | Install a non-profile build (owner key, dev ID). With **disposable** values, configure: an OpenAI key (a dummy string is enough), push for a host, a Tailcat host, a Phone Use agent, backup. Then upgrade in place to the profile build. Try each feature from the UI. Capture with the T-DEV-03 method | Every feature is refused with a clear message, despite the persisted settings and stored credentials. No flow to any of their destinations | AC-07.1, 07.10, 07.11 | |
 
 ## Performance thresholds
@@ -219,7 +221,8 @@ Every value is **PROPOSED, to be confirmed on the device**. The phase 2 measurem
 | PT-16 | Thermal | NONE or LIGHT, battery ≤ 40 °C | Not MODERATE or above, rise ≤ 8 °C | `thermalservice` |
 | PT-17 | Memory | Phonon peak PSS ≤ 300 MB, growth ≤ 50 MB per hour | No low-memory kill or service death | `meminfo` |
 | PT-18 | Call survival over one hour | — | 0 terminations other than a user hang-up or an outage longer than the OD-10 limit | Walk log |
-| PT-19 | Approval-guard residual window | Measured | **No limit. Reported and documented** (D-04) | RIG-03, B-08 |
+| PT-19 | Approval guard: state-propagation delay (prompt appears on the host until the app observes it) | Measured | **No limit. Reported** (D-04, OD-19) | RIG-03, B-08 (rig clock) |
+| PT-20 | Approval guard: check-to-effect delay, separately for insertion (W1) and Enter (W2) | Measured | **No limit. Reported** (D-04, OD-19) | RIG-03, B-08 (write log and PTY timestamps) |
 
 PT-12 is reported in T-DEV-05 and E2E-01 as context for PT-10 and PT-11.
 
@@ -231,7 +234,7 @@ A shortened E2E-01 near home, after phases 3 to 5.
 
 ### E2E-01 One-hour walk
 
-This is the MVP definition of done.
+This is the culminating acceptance test. The MVP is complete only when it passes **and** every other item of the [definition of done](MVP-REQUIREMENTS.md#mvp-definition-of-done) holds.
 
 **Preconditions:**
 - The profile build (D-01, D-08, plus D-16 if built), owner-signed (D-17).
@@ -258,7 +261,7 @@ This is the MVP definition of done.
 
 ## Traceability matrix
 
-Every one of the 75 acceptance criteria (the original 67 plus 8 added in round 1) is listed here with its verification. **"Full"** means the listed acceptance verification together tests every clause of the criterion. Baseline observations are listed only as evidence, never as verification.
+Every one of the 76 acceptance criteria (the original 67, plus 8 added in round 1 and 1 in round 2) is listed here with its verification. **"Full"** means the listed acceptance verification together tests every clause of the criterion. Baseline observations are listed only as evidence, never as verification.
 
 | AC | Baseline evidence | Acceptance verification | Coverage |
 |---|---|---|---|
@@ -301,19 +304,20 @@ Every one of the 75 acceptance criteria (the original 67 plus 8 added in round 1
 | AC-06.1 | B-07 | RIG-02, T-DEV-09 | Full |
 | AC-06.2 | B-07 | T-DEV-09 | Full |
 | AC-06.3 | — | RIG-02, T-DEV-09 | Full |
-| AC-06.4 | — | AUTO-OUTCOME, RIG-02, T-DEV-09, E2E-01 (identity comparison) | Full |
+| AC-06.4 | — | AUTO-OUTCOME, RIG-02 (write log for at-most-once, history for presence), T-DEV-09 (presence), E2E-01 (identity comparison) | Full |
 | AC-06.5 | — | AUTO-OUTCOME, RIG-02, T-DEV-09 | Full |
 | AC-06.6 | — | T-DEV-09 | Full |
 | AC-06.7 | B-07 | AUTO-OUTCOME, RIG-02, T-DEV-09 | Full |
 | AC-06.8 | — | AUTO-OUTCOME, RIG-02, T-DEV-09 | Full |
 | AC-06.9 | — | AUTO-OUTCOME, RIG-02 | Full |
+| AC-06.10 | — | AUTO-SUSPEND, RIG-02, T-DEV-09 (owner's sequence) | Full |
 | AC-07.1 | — | AUTO-LOCALONLY, T-DEV-16 | Full |
 | AC-07.2 | — | INSP-01 | Full |
 | AC-07.3 | B-11 | T-DEV-03 | Full, by destination and timing |
-| AC-07.4 | — | AUTO-STATIC | Full |
+| AC-07.4 | — | AUTO-STATIC, AUTO-FEATURES (with D-16) | Full |
 | AC-07.5 | B-02 | T-DEV-02 | Full |
 | AC-07.6 | — | T-DEV-12 | Full |
-| AC-07.7 | — | INSP-05, AUTO-STATIC | Full |
+| AC-07.7 | — | INSP-05, AUTO-STATIC, AUTO-FEATURES (with D-16) | Full |
 | AC-07.8 | — | INSP-06 | Full |
 | AC-07.9 | — | INSP-01 | Full |
 | AC-07.10 | — | AUTO-LOCALONLY, T-DEV-16 | Full |
@@ -329,13 +333,13 @@ Every one of the 75 acceptance criteria (the original 67 plus 8 added in round 1
 | AC-09.3 | — | T-DEV-04 | Full |
 | AC-09.4 | — | AUTO-NOTICE, RIG-04, T-DEV-14 | Full |
 | AC-09.5 | — | AUTO-NOTICE, RIG-04, T-DEV-14 | Full |
-| AC-09.6 | B-08 | AUTO-GUARD, RIG-03 (PT-19 measured), T-DEV-14 (every mechanism) | Full, with the residual window documented |
+| AC-09.6 | B-08 | AUTO-GUARD, RIG-03 (PT-19 and PT-20 measured, W1 and W2 swept), T-DEV-14 (every mechanism, disposable sessions) | Full for refusal. **Acceptance also needs the owner's OD-19 decision on the measured residual windows** |
 | AC-09.7 | — | INSP-04 | Full |
 | AC-09.8 | — | AUTO-NOTICE, RIG-04 | Full |
 | AC-10.1 | — | T-DEV-15 | Full |
 | AC-10.2 | — | AUTO-NOTICE (N2), T-DEV-15 | Full |
 | AC-10.3 | — | T-DEV-15 | Full |
-| AC-10.4 | — | AUTO-OUTCOME, T-DEV-15 | Full |
+| AC-10.4 | — | AUTO-OUTCOME (retention cases), T-DEV-15 | Full, within the stated retention guarantee |
 | AC-10.5 | — | T-DEV-15 | Full |
 
 ## Evidence recording

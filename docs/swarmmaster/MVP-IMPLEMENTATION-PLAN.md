@@ -13,7 +13,7 @@ This plan orders the decisions in [MVP-DESIGN.md](MVP-DESIGN.md) along the short
 | **3** Implement the confirmed gaps | Close the gaps that are confirmed in source and that phase 2 showed are needed | D-08, D-16 (if F-08 says go), D-02 (plus C-3a or C-3b if Gate 2 requires it), D-05, D-04, D-03 | Maintainer | Each PR is green on Tier 0 and the rig. The device spot-check for each item passes |
 | **4** Conversational notifications | Make the conversation feel natural | D-06 (N1 to N4 and the queue), N2 typed messages, D-07 headset reconnection | Maintainer | Tier 0, RIG-04, T-DEV-07, T-DEV-14 |
 | **5** Device-dependent gaps | Only what the evidence demands | D-09 stage 2, D-10, D-11, D-12, D-13, and C-1, C-2, C-4, C-5 if triggered | Maintainer | Each triggered item's observation is re-run and passes |
-| **6** Acceptance | Prove the MVP | Full regression (Tier 0 plus the rig), privacy verification (T-DEV-03, T-DEV-12, T-DEV-16), every T-DEV acceptance test, the dry run E2E-00, then E2E-01 | Owner, with the maintainer | E2E-01 passes, and every AC in the [traceability matrix](MVP-TEST-PLAN.md#traceability-matrix) is verified |
+| **6** Acceptance | Prove the MVP | Full regression (Tier 0 plus the rig), security and privacy inspections (INSP-01 to INSP-08), privacy verification (T-DEV-03, T-DEV-12, T-DEV-16), every T-DEV acceptance test, the dry run E2E-00, then E2E-01 | Owner, with the maintainer | See [Gate 6](#gate-6-mvp-complete). The same condition as the MVP definition of done in [MVP-REQUIREMENTS.md](MVP-REQUIREMENTS.md#mvp-definition-of-done) |
 | Before distribution (not part of the MVP) | Legal identity | D-14, plus D-16 if it was deferred | Maintainer | No reserved artwork or name. Licences kept |
 
 ### Baseline observations are not acceptance tests
@@ -79,18 +79,18 @@ Each item is one small PR against `drkarl/swarmmaster`, with its own tests, gree
 | # | Item | Decision | Requirements | Depends on | Size | Upstream candidate |
 |---|---|---|---|---|---|---|
 | 3.1 | Local-only profile with service-boundary enforcement, AUTO-STATIC and AUTO-LOCALONLY | D-08 | MVP-07 | Gate 2 | M | Partly (E2EE on by default) |
-| 3.2 | Compile out OpenAI (only if F-08 says go) | D-16 | MVP-07 | 3.1, F-08 | M–L | After a Discussion |
+| 3.2 | Compile out OpenAI (only if F-08 says go), with explicit full and local-only feature variants, a `compile_error!` for incompatible combinations, and CI for both variants (AUTO-FEATURES) | D-16 | MVP-07 | 3.1, F-08 | M–L | After a Discussion |
 | 3.3 | Configurable end-of-turn silence. Plus C-3a or C-3b if Gate 2 requires it | D-02 (+C-3) | MVP-03 | Gate 2 | S–M (+M) | **Yes** (Smart Turn already upstream) |
 | 3.4 | Audible cues and the Local "reconnecting" notification state | D-05 | MVP-03, MVP-06 | — | S–M | Yes |
-| 3.5 | Approval guard: four status classes, three check points | D-04 | MVP-09 | 3.4, E-05, F-07 | M | **Yes** |
-| 3.6 | Voice call survives reconnects: stages, epochs, delivery states, invariants, persistence contract | D-03 | MVP-06, MVP-10 | 3.4, E-05 | M | **Yes** |
+| 3.5 | Approval guard: four status classes, three check points, coverage allowlist of agent kinds, both race windows measured | D-04 | MVP-09 | 3.4, E-05, F-07 | M | **Yes** |
+| 3.6 | Voice call survives reconnects: delivery states (acknowledgement separate from consumption), invariants, composed suspension reasons, persistence contract with the retention guarantee, the rig's write log | D-03 | MVP-06, MVP-10 | 3.4, E-05 | M | **Yes** |
 
 ## Phase 4: Conversational notifications
 
 | # | Item | Decision | Requirements | Depends on | Size |
 |---|---|---|---|---|---|
 | 4.1 | Notification categories N1 to N4, and the notice queue | D-06 | MVP-09, MVP-10 | 3.4, 3.6, E-05, OD-07 | M |
-| 4.2 | Bounded wait for headset reconnection | D-07 | MVP-04 | 3.4, OD-08 | M |
+| 4.2 | Bounded wait for headset reconnection, as the `audio-route` suspension reason | D-07 | MVP-04 | 3.4, 3.6, OD-08 | M |
 
 ## Phase 5: Device-dependent gaps (only when triggered)
 
@@ -106,10 +106,24 @@ Each item is one small PR against `drkarl/swarmmaster`, with its own tests, gree
 ## Phase 6: Acceptance
 
 1. Tier 0 and RIG-01 to RIG-04 all green.
-2. Privacy verification: T-DEV-03 (controlled network, observation by destination), T-DEV-12 (database, backup, credential storage, logs), T-DEV-16 (local-only enforcement after an in-place upgrade).
-3. T-DEV-01 to T-DEV-15 against the signed-off PT limits.
-4. E2E-00, a 15-minute dry run.
-5. E2E-01, the one-hour walk. A defect found here becomes a phase-6 fix PR, and E2E-01 is then repeated.
+2. Security and privacy inspections INSP-01 to INSP-08.
+3. Privacy verification: T-DEV-03 (controlled network, observation by destination), T-DEV-12 (against the storage policy), T-DEV-16 (local-only enforcement after an in-place upgrade).
+4. T-DEV-01 to T-DEV-15 against the signed-off PT limits.
+5. E2E-00, a 15-minute dry run.
+6. E2E-01, the one-hour walk. A defect found here becomes a phase-6 fix PR, and E2E-01 is then repeated.
+
+### Gate 6: MVP complete
+
+This is identical to the MVP definition of done in [MVP-REQUIREMENTS.md](MVP-REQUIREMENTS.md#mvp-definition-of-done):
+
+- [ ] Tier 0 green for the release commit
+- [ ] RIG-01 to RIG-04 pass
+- [ ] T-DEV-01 to T-DEV-16 pass against the signed-off PT limits
+- [ ] INSP-01 to INSP-08 pass
+- [ ] every acceptance criterion verified in the [traceability matrix](MVP-TEST-PLAN.md#traceability-matrix), and OD-19's residual-window decision taken on the measured PT-19 and PT-20
+- [ ] E2E-01 passes
+
+E2E-01 is the culminating test, but it does not on its own establish every security, storage or delivery property.
 
 ## Dependency graph
 
@@ -147,7 +161,7 @@ Phase 6: everything ─► E2E-00 ─► E2E-01
 | Recogniser restarts are scheduled from JS while the phone is locked (DOC-CLAIM `docs/voice-chat.md:163-170`) | If restarts fail, the scenario is impossible without C-4 | B-05 at Gate 2 |
 | Hands-free barge-in | If it is unavailable, the MVP is blocked until C-5 | B-04 at Gate 2 |
 | Thinking pauses | If neither silence nor Smart Turn copes, the interaction must change (C-3b, OD-17) | B-06 and the Smart Turn spike at Gate 2 |
-| The Herdr protocol has no conditional send | The approval guard cannot be absolute | Documented (D-04). OD-19 decides whether the residual risk is acceptable |
+| The Herdr protocol has no conditional send | The approval guard cannot be absolute. Two race windows (insertion and Enter) remain | Documented and measured (D-04, PT-19, PT-20). The owner decides on the residual risk under OD-19 after measurement. A conditional-submission proposal goes to Herdr upstream |
 
 ## Risks
 
@@ -180,13 +194,14 @@ These are generic and contain nothing SwarmMaster-specific. Owner-recommended de
 | D-12, D-07, D-10, D-13 | Robustness fixes, one PR each |
 | Doc fix: `docs/voice-chat.md:172-176` | Outdated text about Telecom registration |
 | D-16 OpenAI-free build feature | A smaller build with no cloud dependency. Discussion first |
-| To **Herdr** (not Whip): a conditional `pane.send_text` | The only way to close D-04's residual window |
+| To **Herdr** (not Whip): conditional submission, evaluated by the server at execution against its own state ([D-04 proposal](MVP-DESIGN.md#upstream-proposal-conditional-submission-in-herdr)) | Useful to every remote and automated client. The only way to close D-04's race windows. Filed after the phase 2 measurements |
 
 ## Outstanding decisions
 
 This is the single, deduplicated list of the owner's open questions from workstreams A to D, the consolidation and the round-1 review.
 
 - **Owner-recommended default (not yet decided)** records the owner's round-1 recommendations verbatim in substance. These are recommendations. They are **not** decisions until the owner confirms them.
+- Entries marked **DECIDED** or **PARTLY DECIDED** record the owner's decisions of 2026-12-18 (round-2 review).
 - **Blocks** names the earliest gate or item that needs the decision.
 
 | ID | Decision | Raised by | Owner-recommended default (not yet decided) | Blocks |
@@ -207,9 +222,9 @@ This is the single, deduplicated list of the owner's open questions from workstr
 | OD-14 | Performance thresholds (PT) and the walking silence value | B Q3 | Confirm the thresholds through actual measurements (B-09, B-06) | Before phase 6 |
 | OD-15 | Upstream contribution policy | B, A | Fork first, then propose suitable generic improvements upstream | 3.x |
 | OD-16 | An incoming phone call ends the voice call | Consolidation | Accept upstream behaviour for the MVP | Phase 6 |
-| OD-17 | If silence alone fails PT-11: Smart Turn (C-3a), an explicit spoken end word plus a long timeout (C-3b), or relaxed thinking-pause targets? | Round-1 review (thinking pauses) | *None given.* Firstmate suggests C-3a if the spike meets the PTs, otherwise C-3b | Gate 2 |
-| OD-18 | If C-5a and C-5b fail: build software echo cancellation (C-5c), or waive hands-free speech interruption in favour of an earbud tap? | Round-1 review (barge-in) | *None given.* Firstmate suggests that a waiver is not acceptable for the MVP, and that C-5c means re-planning | Gate 2 |
-| OD-19 | Approval guard: accept the documented residual race window? Allow voice sends while the agent is `Working` (needed for barge-in during agent work)? What to do about prompt mechanisms that report no state? | Round-1 review (approval guard) | *None given.* Firstmate suggests accepting the measured window, allowing `Working` with the final checks, and treating any unprotected mechanism as a voice-off condition for that agent kind | Gate 2 (F-07), 3.5 |
+| OD-17 | If silence alone fails PT-11: Smart Turn (C-3a), an explicit spoken end word plus a long timeout (C-3b), or relaxed thinking-pause targets? | Round-1 review (thinking pauses) | **DECIDED.** Prefer Smart Turn if the feasibility test meets the latency, accuracy and battery targets. Otherwise investigate a configurable spoken end-of-turn phrase (C-3b). Do not relax the targets yet | Gate 2 (applies the decision) |
+| OD-18 | If C-5a and C-5b fail: build software echo cancellation (C-5c), or waive hands-free speech interruption in favour of an earbud tap? | Round-1 review (barge-in) | **DECIDED.** Speaking to interrupt is a fundamental MVP requirement. No waiver. An earbud tap may be an additional control, never a replacement. Re-plan around software echo cancellation (C-5c) if necessary | Gate 2 (applies the decision) |
+| OD-19 | Approval guard: voice sends while `Working`; unsupported, unknown or stale prompt states; the measured residual race windows (W1 insertion, W2 Enter) | Round-1 review (approval guard) | **PARTLY DECIDED.** Allowed: voice sends while `Working`, subject to the checks. Fail closed for unsupported, unknown or stale prompt states (the coverage allowlist). **Still open:** the residual windows are **not accepted** until PT-19 and PT-20 are measured and their practical consequences understood. Investigate an upstream Herdr solution | Residual window: Gate 6 (AC-09.6). Measurement: Gate 2 (F-07) |
 
 ## Physical-device work for the owner
 
