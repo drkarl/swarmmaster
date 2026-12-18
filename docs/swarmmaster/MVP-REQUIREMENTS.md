@@ -1,159 +1,169 @@
 # SwarmMaster MVP requirements
 
-These requirements come from the owner's project brief of 2026-12-18. The ten requirement IDs (MVP-01 to MVP-10) and the acceptance-criterion IDs (`AC-nn.m`) are stable. Other documents cite them, so never renumber them. To retire a criterion, mark it "withdrawn" and leave its ID in place.
+These requirements come from the owner's project brief of 2026-12-18 and were revised after the owner's review of the design study (round 1, 2026-12-18). The requirement IDs (MVP-01 to MVP-10) and the acceptance-criterion IDs (`AC-nn.m`) are stable, and other documents cite them. Never renumber them. To retire a criterion, mark it "withdrawn" and keep its ID. New criteria take the next free number in their requirement.
 
 ## How to read this document
 
-- **Evidence.** A criterion is **met** only when the test named in its "Verified by" column passes. Test IDs are defined in [MVP-TEST-PLAN.md](MVP-TEST-PLAN.md). Neither an upstream README claim nor a source-code reading counts as meeting a criterion. Current status per requirement is in [MVP-GAP-ANALYSIS.md](MVP-GAP-ANALYSIS.md).
-- **Thresholds.** Numeric thresholds marked **PROPOSED** are starting targets from the design study (see [MVP-TEST-PLAN.md](MVP-TEST-PLAN.md#performance-thresholds)). Each one must be confirmed or adjusted by a baseline measurement on the reference device before it can gate the MVP. The owner signs them off (decision OD-14).
-- **"The reference device"** is the owner's Snapdragon 8 Gen 2 Android phone with the owner's Bluetooth earbuds (decisions OD-01 and OD-02).
-- **"A voice call"** is upstream Whip's Local voice call, the hands-free conversation mode, bound to one Herdr agent pane.
+- **Evidence.** A criterion is **met** only when its acceptance verification in the [traceability matrix](MVP-TEST-PLAN.md#traceability-matrix) passes. Neither an upstream README claim nor a reading of the source code counts. Baseline observations (`B-nn`) record evidence about gaps. They never meet a criterion. Current status per requirement is in [MVP-GAP-ANALYSIS.md](MVP-GAP-ANALYSIS.md).
+- **Thresholds.** Numeric thresholds are defined once, as `PT-nn` in [MVP-TEST-PLAN.md](MVP-TEST-PLAN.md#performance-thresholds), and criteria cite them by ID. A criterion passes against the threshold's **Limit**. The Target is reported but does not gate. Every PT value is **PROPOSED, to be confirmed on the device**: phase 2 baseline measurements set them, and the owner signs them off (OD-14).
+- **"The reference device"** is the owner's Android phone with the owner's Bluetooth earbuds. The candidate phone is a OnePlus 11 (Snapdragon 8 Gen 2, 16 GB), Android version to be confirmed (OD-01). The earbuds are still to be confirmed (OD-02).
+- **"A voice call"** is upstream Whip's Local voice call, the hands-free conversation mode, bound to one Herdr agent pane and one agent session.
+- **"A submission"** is one user utterance (or typed message) with its own identity. Upstream uses the `[Whip local voice <uuid>; …]` marker for this. A submission is tracked from capture to a single recorded outcome (see [MVP-DESIGN.md](MVP-DESIGN.md#delivery-states-and-invariants)).
 
 ---
 
 ## MVP-01 Preserve existing functionality
 
-Keep and verify the upstream capabilities that the initial vision needs. Do not replace a working upstream implementation unless there is a demonstrated reason.
+Keep and verify the upstream capabilities that the initial vision needs. Do not replace a working upstream implementation without a demonstrated reason.
 
-| ID | Acceptance criterion | Verified by |
-|---|---|---|
-| AC-01.1 | The SwarmMaster build connects to the owner's host over SSH with key authentication. An unknown host key prompts the user. A changed host key is rejected | AUTO-SSH, T-DEV-01 |
-| AC-01.2 | It connects to the owner's Herdr through the backend the owner uses (Legacy Herdr or Herdr Core), and lists the workspaces, tabs, panes and agents | AUTO-HERDR, T-DEV-01 |
-| AC-01.3 | It opens Chat View on an existing agent session and shows that session's history | T-DEV-01 |
-| AC-01.4 | It opens the interactive terminal on the same pane and accepts input | T-DEV-01 |
-| AC-01.5 | Every agent kind the owner uses (at least Claude Code and Codex) shows in Chat View | T-DEV-01 |
-| AC-01.6 | Credentials stay in Android Keystore-backed storage. No credential appears in plaintext in the app database, logs or backups | AUTO-UNIT, T-DEV-12 |
-| AC-01.7 | All upstream automated gates (Tier 0) pass on every SwarmMaster change | AUTO-ALL |
+| ID | Acceptance criterion |
+|---|---|
+| AC-01.1 | The SwarmMaster build connects to the owner's host over SSH with key authentication. An unknown host key prompts the user. A changed host key is rejected |
+| AC-01.2 | It connects to the owner's Herdr through the backend the owner uses (Legacy Herdr or Herdr Core) and lists the workspaces, tabs, panes and agents |
+| AC-01.3 | It opens Chat View on an existing agent session and shows that session's history |
+| AC-01.4 | It opens the interactive terminal on the same pane and accepts input |
+| AC-01.5 | Every agent kind the owner uses (at least Claude Code and Codex) shows in Chat View |
+| AC-01.6 | Credentials are kept only in Android Keystore-backed storage. No credential appears in plaintext in the app database, logs or backups |
+| AC-01.7 | All upstream automated gates (Tier 0) pass on every SwarmMaster change |
 
 ## MVP-02 Fully on-device speech processing
 
 Speech-to-text (STT) and text-to-speech (TTS) run on the phone. Constraint: reuse upstream's speech implementations and models wherever practical. The remote agent may still use cloud AI services. The local-only rule applies to SwarmMaster's own speech processing and communication.
 
-| ID | Acceptance criterion | Verified by |
-|---|---|---|
-| AC-02.1 | During a voice call, the app sends no microphone audio off the device. A traffic measurement during a 10-minute call shows only SSH (and Tailscale's own) traffic, at a volume consistent with text only | T-DEV-03 |
-| AC-02.2 | With the speech models already installed, STT and TTS work with no internet access. The test runs in airplane mode, with only a local network path to the host | T-DEV-02 |
-| AC-02.3 | No speech API key, account, subscription or remote speech server is needed for a voice call | Inspection of the setup procedure, T-DEV-02 |
-| AC-02.4 | When on-device recognition is not available, the voice call fails visibly and audibly. It never falls back to a network recogniser | AUTO-UNIT, T-DEV-02 |
-| AC-02.5 | The chosen STT and TTS meet the latency, memory, battery and thermal thresholds in MVP-TEST-PLAN.md (PROPOSED, confirm on device) | T-DEV-10, E2E-01 |
-| AC-02.6 | Recordings are never saved to storage | AUTO-UNIT, inspection |
+| ID | Acceptance criterion |
+|---|---|
+| AC-02.1 | During a voice call, no microphone audio and no recognised text goes to any destination other than the user's SSH host. Evidence is destination-level traffic observation on a controlled network, covering every device UID, not just the app's (see T-DEV-03) |
+| AC-02.2 | With the speech models already installed, STT and TTS work with no internet access. This is evidence of offline function, which is a separate claim from AC-02.1 |
+| AC-02.3 | No speech API key, account, subscription or remote speech server is needed for a voice call |
+| AC-02.4 | If on-device recognition is unavailable, the voice call fails visibly and audibly. It never falls back to a network recogniser |
+| AC-02.5 | The selected STT and TTS stay within the limits of PT-01 to PT-05 and PT-15 to PT-17 on the reference device |
+| AC-02.6 | Recordings are never saved to storage |
 
 ## MVP-03 Natural conversational voice mode
 
-The voice mode is a continuous conversation, not push-to-talk.
+Conversation is continuous, not push-to-talk. The user must not have to touch the phone between ordinary turns.
 
-| ID | Acceptance criterion | Verified by |
-|---|---|---|
-| AC-03.1 | Speech is detected automatically. Each turn needs no tap | AUTO-VOICE, T-DEV-04 |
-| AC-03.2 | The end of a turn is detected automatically after a silence, and the completed text is submitted once | AUTO-VOICE, T-DEV-04 |
-| AC-03.3 | The agent's reply is spoken automatically, and the app goes back to listening without a tap | T-DEV-04 |
-| AC-03.4 | The user can set the silence duration before submission in Settings, at least over 0.5 to 3.0 s, and the setting takes effect | AUTO-VOICE (new test), T-DEV-05 |
-| AC-03.5 | With the chosen silence setting, a thinking pause shorter than that setting does not split a turn. Premature end-of-turn rate is at most 1 in 20 turns (PROPOSED) | T-DEV-05 |
-| AC-03.6 | Speaking over a reply stops playback within 600 ms at p50 and 1,000 ms at p95 (PROPOSED). The interrupting words become the next prompt | AUTO-VOICE, T-DEV-06 |
-| AC-03.7 | Synthesised speech is never transcribed as user input: 0 self-triggered prompts in 10 long replies, on earbuds and on the phone speaker (PROPOSED) | AUTO-VOICE, T-DEV-06 |
-| AC-03.8 | Listening, processing, speaking, disconnected and error states are shown visually, and the disconnected and error states can also be heard | T-DEV-04, T-DEV-08 |
-| AC-03.9 | Voice mode starts only by an explicit user action and stops by an explicit user action: on-screen hang-up, the notification action, or the headset call control | T-DEV-04 |
-| AC-03.10 | Three or more ordinary turns in a row need no interaction with the phone | T-DEV-04, E2E-01 |
+| ID | Acceptance criterion |
+|---|---|
+| AC-03.1 | Speech is detected automatically, with no tap for each turn |
+| AC-03.2 | The end of a turn is detected automatically, and the completed text is submitted once |
+| AC-03.3 | The agent's reply is spoken automatically, and the app returns to listening without a tap |
+| AC-03.4 | The user can set the silence duration before submission in Settings, at least over 0.5 to 3.0 s, and the setting takes effect at the next turn |
+| AC-03.5 | Pauses inside an utterance do not cause a half-formed turn to be submitted. This covers hesitations up to the configured silence (PT-10) and deliberate thinking pauses in the PT-11 range, which is PROPOSED at 2 to 10 s. A fixed silence threshold alone may not meet this. The mechanism is chosen at the phase 2 gate (D-02 and C-3, OD-17) |
+| AC-03.6 | On the reference device with the earbuds, the user can interrupt a spoken reply by speech alone, without touching the phone: stop latency within PT-06, missed interruptions within PT-07. The interrupting words become the next prompt |
+| AC-03.7 | Synthesised speech is never transcribed as user input (PT-08). Other false barge-ins stay within PT-09 |
+| AC-03.8 | Listening, processing, speaking, disconnected and error states are all shown on screen. Disconnected and error can also be heard |
+| AC-03.9 | Voice mode starts only by an explicit user action. It stops by an explicit user action: hang-up on screen, the notification action, or the headset call control |
+| AC-03.10 | Three or more ordinary turns in a row need no interaction with the phone |
+| AC-03.11 | For a completed utterance, the time from end of speech to submission is within PT-02, measured together with AC-03.5 so that the trade-off between latency and premature submission is visible |
 
 ## MVP-04 Bluetooth audio
 
 Conversational voice works with Bluetooth headsets and earbuds. At first, rely on Android's own audio processing and the headset's noise suppression.
 
-| ID | Acceptance criterion | Verified by |
-|---|---|---|
-| AC-04.1 | During a voice call, the Bluetooth earbud microphone is used for input, as confirmed by the active input device in `dumpsys audio` and by a covered-phone-microphone test | T-DEV-07 |
-| AC-04.2 | Synthesised speech plays only through the selected output (the earbuds) | T-DEV-07 |
-| AC-04.3 | The app never switches to the phone speaker or the phone microphone without the user asking | T-DEV-07 |
-| AC-04.4 | When the earbuds disconnect, the call does not play audio on the speaker. The resulting behaviour (end the call, or suspend for a bounded time and resume) matches the owner's decision OD-08. The outcome shows in the call notification. With the bounded wait, the app also speaks when the earbuds return | T-DEV-07 |
-| AC-04.5 | A transient audio interruption, such as a navigation prompt or a short focus request from another app, does not end the call | T-DEV-09 |
-| AC-04.6 | All of the above hold for the whole continuous voice session in E2E-01 | E2E-01 |
-| AC-04.7 | No custom noise-suppression subsystem is added unless a device test shows it is essential | Design review |
+| ID | Acceptance criterion |
+|---|---|
+| AC-04.1 | During a voice call, input comes from the earbud microphone. This is confirmed both by the active input device in `dumpsys audio` and by a test with the phone microphone covered |
+| AC-04.2 | Synthesised speech plays only through the selected output (the earbuds) |
+| AC-04.3 | The app never switches to the phone speaker or the phone microphone without the user asking |
+| AC-04.4 | If the earbuds disconnect, the call does not play audio on the speaker or capture from the phone microphone. Behaviour follows OD-08: end the call, or suspend for a bounded time and resume. The outcome shows in the call notification. With the bounded wait, it is also spoken when the earbuds return |
+| AC-04.5 | A transient interruption, such as a navigation prompt or another app's short focus request, does not end the call |
+| AC-04.6 | All of the above hold for the whole continuous session in E2E-01 |
+| AC-04.7 | No custom noise-suppression subsystem is added unless a device test shows it is essential |
 
 ## MVP-05 Background and screen-locked operation
 
-Use Android's foreground-service, microphone-permission, notification, audio-focus and lifecycle mechanisms, and respect the platform's security and privacy restrictions.
+The app uses Android's foreground-service, microphone-permission, notification, audio-focus and lifecycle mechanisms, and respects the platform's security and privacy restrictions.
 
-| ID | Acceptance criterion | Verified by |
-|---|---|---|
-| AC-05.1 | A voice call keeps capturing and speaking with the screen locked and the phone in a pocket for 60 minutes, with no termination caused by the OS | T-DEV-08, E2E-01 |
-| AC-05.2 | The call survives switching to another app and back, with the same call and the same owner | T-DEV-08 |
-| AC-05.3 | While the call is active, an ongoing notification shows that the microphone is in use and offers hang-up and mute | T-DEV-08 |
-| AC-05.4 | The call cannot start without a user action in the foreground, and the user can stop it from the lock screen | T-DEV-08 |
-| AC-05.5 | The reference device's manufacturer battery management has been checked, and the required settings are documented. No OEM kill happens in E2E-01 | T-DEV-11 |
+| ID | Acceptance criterion |
+|---|---|
+| AC-05.1 | A voice call keeps capturing and speaking for 60 minutes with the screen locked and the phone in a pocket, and the OS never terminates it (PT-18) |
+| AC-05.2 | The call survives switching to another app and back. It stays the same call, with the same owner |
+| AC-05.3 | While the call is active, an ongoing notification shows that the microphone is in use and offers hang-up and mute |
+| AC-05.4 | The call cannot start without a user action in the foreground. It can be stopped from the lock screen |
+| AC-05.5 | The reference device's manufacturer battery management is checked and the required settings are documented. No OEM kill happens in E2E-01 |
 
 ## MVP-06 Connectivity and session continuity
 
-Uses the existing SSH connectivity, including over an independently installed Tailscale client. Constraint: prefer the existing SSH and Herdr capabilities, and add no new transport protocol in the MVP.
+The app uses the existing SSH connectivity, including over an independently installed Tailscale client. Constraint: prefer the existing SSH and Herdr capabilities, and add no new transport protocol in the MVP.
 
-| ID | Acceptance criterion | Verified by |
-|---|---|---|
-| AC-06.1 | After a network outage of up to 90 s (PROPOSED; final limit per decision OD-10), the app reconnects to the same Herdr session on its own | RIG-02, T-DEV-09 |
-| AC-06.2 | A Wi-Fi to mobile data handover, and back, during a voice call leaves the call usable. The time from handover to working again is measured and stays within the threshold (PROPOSED, ≤ 60 s) | T-DEV-09 |
-| AC-06.3 | After reconnection, the conversation continues in the same agent session with its context. No new agent session is created | RIG-02, T-DEV-09 |
-| AC-06.4 | No message or command is submitted twice in any reconnect scenario (count of agent-side prompts equals spoken turns) | AUTO-DELIVERY, RIG-02, T-DEV-09 |
-| AC-06.5 | When delivery is uncertain, the app says so (visually and audibly during a voice call) and never reports success | AUTO-DELIVERY, T-DEV-09 |
-| AC-06.6 | Disconnected, reconnecting and reconnected states can be heard during hands-free use | T-DEV-09 |
-| AC-06.7 | A short outage does not end the voice call. A call that does end because the limit was passed says so audibly | AUTO-VOICE (new test), T-DEV-09 |
+| ID | Acceptance criterion |
+|---|---|
+| AC-06.1 | After a network outage shorter than the OD-10 limit, the app reconnects to the same Herdr session automatically, and the voice call is still alive. Tested with 20 s, 90 s and 5 min outages, recovering within PT-13 |
+| AC-06.2 | A handover from Wi-Fi to mobile data and back, during a voice call, leaves the call usable within PT-14 |
+| AC-06.3 | After reconnection, the conversation continues in the same agent session with its context. No new agent session is created |
+| AC-06.4 | Every submission has a unique identity and reaches exactly one recorded outcome. No submission is written to the pane more than once. In every reconnect scenario, each submission's presence in the agent's history matches its outcome: cancelled, rejected and not-delivered submissions appear 0 times, delivered ones exactly once, and uncertain ones at most once, with the uncertainty reported. This replaces the earlier count-based criterion |
+| AC-06.5 | When delivery is uncertain, the app says so (on screen, and aloud during a voice call) and never reports success |
+| AC-06.6 | During hands-free use, disconnected, reconnecting and reconnected states can be heard |
+| AC-06.7 | A short outage does not end the voice call. A call that does end because the limit was exceeded says so aloud |
+| AC-06.8 | An utterance captured but not dispatched before or during an outage is cancelled, is never sent after reconnection, and is reported to the user as not sent |
+| AC-06.9 | A submission that was delivered before an outage but whose reply was not yet observed is recovered after reconnection when it can be identified reliably by its marker: its reply is spoken. When it cannot be identified, the user is told it was sent but the reply could not be matched |
 
 ## MVP-07 Privacy and local-only mode
 
-Provide a strict local-only mode for speech processing and for SwarmMaster's own communication infrastructure.
+Provide a strict local-only mode for speech processing and for SwarmMaster's own communication infrastructure. Its exact scope and exceptions are defined in [SECURITY-PRIVACY.md](SECURITY-PRIVACY.md#local-only-mode-scope).
 
-| ID | Acceptance criterion | Verified by |
-|---|---|---|
-| AC-07.1 | Local-only mode has no automatic fallback to any cloud speech provider | AUTO-UNIT, T-DEV-03 |
-| AC-07.2 | No relay, application-specific account or cloud service is needed to use the app | Setup inspection, T-DEV-03 |
-| AC-07.3 | In local-only mode, a full session sends no microphone audio, transcripts or terminal contents to any destination other than the user's SSH host | T-DEV-03 |
-| AC-07.4 | The app has no mandatory telemetry, and no analytics or crash-reporting SDK is in the build | AUTO-STATIC |
-| AC-07.5 | When local speech is unavailable, the app fails clearly and offers no cloud option | T-DEV-02 |
-| AC-07.6 | Connection credentials are stored only in Keystore-backed storage. Diagnostic logs hold no credentials, transcript text or audio | AUTO-UNIT, T-DEV-12 |
-| AC-07.7 | SECURITY-PRIVACY.md states which local-only properties are configuration guarantees and which are architectural guarantees, and the build matches that statement | AUTO-STATIC, review |
-| AC-07.8 | Every upstream cloud integration, fallback or telemetry path has a recorded disposition: disabled, isolated or removed | SECURITY-PRIVACY.md inventory |
-| AC-07.9 | The app needs no paid service beyond the user's own coding-agent subscriptions | Setup inspection |
+| ID | Acceptance criterion |
+|---|---|
+| AC-07.1 | Local-only mode has no automatic fallback to any cloud speech provider |
+| AC-07.2 | No relay, application-specific account or cloud service is needed to use the app |
+| AC-07.3 | In local-only mode, a full session sends no microphone audio, transcript or terminal content to any destination outside the local-only scope. Destinations are observed at the network level on a controlled network (T-DEV-03). Only the listed exceptions are allowed |
+| AC-07.4 | No telemetry is mandatory, and the build contains no analytics or crash-reporting SDK |
+| AC-07.5 | When local speech is unavailable, the app fails clearly and offers no cloud option |
+| AC-07.6 | Connection credentials are stored only in Keystore-backed storage. Diagnostic logs contain no credentials, transcript text or audio |
+| AC-07.7 | SECURITY-PRIVACY.md says which local-only properties are configuration guarantees and which are architectural, and the build matches what it says |
+| AC-07.8 | Every upstream cloud integration, fallback or telemetry path has a recorded disposition: kept, exception, disabled at the service boundary, or removed |
+| AC-07.9 | No paid service is needed beyond the user's own coding-agent subscriptions |
+| AC-07.10 | In the local-only profile, every disabled feature is refused at its service boundary, not only hidden in the UI. This also holds for settings persisted by an earlier build, credentials already stored, and direct invocation of the feature's entry points |
+| AC-07.11 | The local-only profile disables Phone Use (reverse control), Tailcat, app-data backup and Block Store, and the other privileged integrations listed in SECURITY-PRIVACY.md that the MVP does not need |
+| AC-07.12 | Any build that will hold real credentials is signed with an owner-controlled key kept outside the repository. A build signed with the public preview key is used only with disposable credentials and test infrastructure |
 
 ## MVP-08 Physical keyboard and visual interaction
 
 Keep touch, software-keyboard and physical-keyboard interaction with the existing chat and terminal interfaces.
 
-| ID | Acceptance criterion | Verified by |
-|---|---|---|
-| AC-08.1 | The touchscreen and the software keyboard work in Chat View and in the terminal | T-DEV-13 |
-| AC-08.2 | An external physical keyboard (USB or Bluetooth) works in the terminal and the chat composer: letters, Enter, Esc, Tab and Shift-Tab, arrows, Backspace and Delete | AUTO-KEYS, T-DEV-13 |
-| AC-08.3 | Modifier chords work in the terminal: Ctrl-C, Ctrl-D, Ctrl-Z, Ctrl-R, Alt and arrow, Ctrl and arrow, and the function keys | AUTO-KEYS, T-DEV-13 |
-| AC-08.4 | Physical-keyboard shortcuts are unaffected while a voice call is active | T-DEV-13 |
-| AC-08.5 | Changes to keyboard handling are made only for a defect a test reproduces | Design review |
+| ID | Acceptance criterion |
+|---|---|
+| AC-08.1 | The touchscreen and the software keyboard work in Chat View and in the terminal |
+| AC-08.2 | An external physical keyboard (USB or Bluetooth) works in the terminal and in the chat composer: letters, Enter, Esc, Tab and Shift-Tab, arrows, Backspace and Delete |
+| AC-08.3 | Modifier chords work in the terminal: Ctrl-C, Ctrl-D, Ctrl-Z, Ctrl-R, Alt with arrows, Ctrl with arrows, and the function keys |
+| AC-08.4 | Physical-keyboard shortcuts still work while a voice call is active |
+| AC-08.5 | Keyboard handling changes only for a defect that a test reproduces |
 
 ## MVP-09 Agent response and notification handling
 
 Voice mode supports real two-way communication with the connected agent. Constraint: prefer upstream's existing agent event mechanisms.
 
-| ID | Acceptance criterion | Verified by |
-|---|---|---|
-| AC-09.1 | The agent's prose replies to a spoken turn are spoken | T-DEV-04 |
-| AC-09.2 | Raw terminal escape sequences, tool output, reasoning, large logs and code blocks are never spoken | AUTO-SPEECH, T-DEV-04 |
-| AC-09.3 | The full text of every reply stays available in Chat View | T-DEV-04 |
-| AC-09.4 | During a voice call, relevant unsolicited agent output is announced between turns, in the form the owner chooses (OD-07). Examples: the pinned agent finished, is blocked or needs input, or a message arrived that the user did not prompt | AUTO-VOICE (new test), RIG-03, T-DEV-14 |
-| AC-09.5 | An announcement that arrives mid-turn does not corrupt the turn in progress: no lost prompt, no merged prompt, no ended call | AUTO-VOICE (new test), T-DEV-14 |
-| AC-09.6 | While the pinned agent is waiting for an approval, permission or question answer, a spoken utterance is never typed into that prompt. The user is told the agent is waiting, and must act through chat or the terminal | AUTO-UNIT (new test), RIG-03, T-DEV-14 |
-| AC-09.7 | Notification priority and selection stay with the remote agent or orchestrator. The app has no orchestrator-specific logic | Design review |
+| ID | Acceptance criterion |
+|---|---|
+| AC-09.1 | The agent's prose replies to a spoken turn are spoken (category N1) |
+| AC-09.2 | Raw terminal escape sequences, tool output, reasoning, large logs and code blocks are never spoken |
+| AC-09.3 | The full text of every reply stays available in Chat View |
+| AC-09.4 | During a voice call, events in categories N3 and N4 are announced briefly between turns, in the form OD-07 sets. N3 is an unsolicited update in the pinned session. N4 is another session needing attention, announced according to the user's per-session preference |
+| AC-09.5 | An event that arrives mid-turn does not corrupt that turn: no prompt is lost, no two prompts merge, and the call does not end |
+| AC-09.6 | A spoken utterance is never sent while the pinned agent is known to be blocked or showing a live interaction prompt, or while its status is unknown or stale. The guard is checked at admission, before the text is inserted and before Enter is sent. The residual window between the final check and the write, which the Herdr protocol cannot close, is measured and documented. It is not claimed to be zero. The guard is tested against every permission mechanism of every agent kind the owner uses |
+| AC-09.7 | Notification priority and selection stay with the remote agent or orchestrator. The app has no orchestrator-specific logic |
+| AC-09.8 | The notice queue behaves as specified for: repeated updates from one session, interrupted announcements, stale entries after reconnect, duplicates arriving through different upstream mechanisms, and overflow during an active turn (see [MVP-DESIGN.md](MVP-DESIGN.md#d-06-conversational-notifications)) |
 
 ## MVP-10 Conversation continuity
 
-The user can switch between voice, visual chat and terminal, and between desktop and phone, subject to what Herdr and the agent support.
+The user can switch between voice, visual chat and terminal, and between desktop and phone, as far as Herdr and the agent allow.
 
-| ID | Acceptance criterion | Verified by |
-|---|---|---|
-| AC-10.1 | Switching from voice to Chat View to the terminal and back, on the phone, keeps the same agent session ID, and no new session is created | T-DEV-15 |
-| AC-10.2 | A message typed in the chat composer during a voice call is sent once and its reply is spoken | T-DEV-15 |
-| AC-10.3 | Work started from the desktop terminal in a Herdr pane can be continued from the phone (voice, chat or terminal) in the same session, and the reverse also works | T-DEV-15 |
-| AC-10.4 | A voice call that ends for any reason loses no conversation text. The text remains in the agent's own history and in Chat View | T-DEV-15 |
+| ID | Acceptance criterion |
+|---|---|
+| AC-10.1 | Moving from voice to Chat View to the terminal and back on the phone keeps the same agent session ID. No new session is created |
+| AC-10.2 | A message typed in the phone's chat composer during a voice call is sent once, and its reply is spoken (category N2) |
+| AC-10.3 | Work started from the desktop terminal in a Herdr pane can be continued from the phone (voice, chat or terminal) in the same session, and the reverse also works |
+| AC-10.4 | No conversation text is lost when a voice call ends, whatever the reason. Delivered submissions and their replies are in the agent's own history and in Chat View. Every utterance, including cancelled, rejected and uncertain ones, is kept in the local voice-call history with its outcome (see [MVP-DESIGN.md](MVP-DESIGN.md#persistence-contract)) |
+| AC-10.5 | An undelivered or rejected utterance can be recovered by hand, for example copied into the composer as a draft. It is never sent again without an explicit user send |
 
 ---
 
 ## MVP definition of done
 
-The MVP is complete when **E2E-01** ([MVP-TEST-PLAN.md](MVP-TEST-PLAN.md#e2e-01-one-hour-walk)) passes on the reference device. In E2E-01, the user holds a natural, hands-free voice conversation with an existing Herdr-managed agent session over Bluetooth earbuds, during a one-hour walk, with the screen locked. The run must include:
+The MVP is complete when **E2E-01** ([MVP-TEST-PLAN.md](MVP-TEST-PLAN.md#e2e-01-one-hour-walk)) passes on the reference device. E2E-01 is a natural, hands-free voice conversation with an existing Herdr-managed agent session, held over Bluetooth earbuds during a one-hour walk with the screen locked.
 
+The walk must include:
 - several conversational turns
 - thinking pauses
 - interruptions of spoken replies
@@ -161,15 +171,14 @@ The MVP is complete when **E2E-01** ([MVP-TEST-PLAN.md](MVP-TEST-PLAN.md#e2e-01-
 - temporary loss and recovery of connectivity
 - switching between voice and visual interaction
 
-It must also show:
-
+It must show:
 - no unintended duplicate submissions
 - no cloud speech processing and no application-specific relay
-- latency, battery use and thermal behaviour within the confirmed thresholds
+- latency, battery use and thermal behaviour within the signed-off PT limits
 
-## Scope constraints, which apply to every requirement
+## Scope constraints (apply to every requirement)
 
 - Android first, for the personal Herdr workflow.
-- No general-purpose multiplexer client, no new transports, no enterprise remote access, no remote speech inference, no custom orchestration, no comprehensive rebrand and no speculative abstractions.
+- None of the following: a general-purpose multiplexer client, new transports, enterprise remote access, remote speech inference, custom orchestration, a comprehensive rebrand, speculative abstractions.
 - No work-computer connectivity.
 - Every architectural change must cite the requirement ID that needs it.

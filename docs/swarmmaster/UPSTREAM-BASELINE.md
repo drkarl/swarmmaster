@@ -54,7 +54,7 @@ SwarmMaster **does not rebrand the app in the MVP.** A private test build of unm
 | Android `applicationId` | `android/app/build.gradle:155`. Keep the `namespace` (line 149), the Kotlin packages and the Rust crate names, to keep merges easy |
 | Expo and EAS identity | `app.json` `owner`, `extra.eas.projectId`, `slug`; `eas.json`. SwarmMaster builds with local Gradle, not EAS |
 | Upstream service URLs | `src/services/githubReleases.ts:4` (`kosumic/whip` update check); `app.config.js:4` (default notify relay) |
-| Signing key | A new key of the owner's own, never upstream's |
+| Signing key | A new key of the owner's own, never upstream's (D-17). The build already reads release signing from `WHIP_UPLOAD_KEYSTORE_PROPERTIES` or a default properties file in the user's config directory, with the keys `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. A release build fails without that file unless `-Pwhip.previewSigning=true` is passed, which signs with the public debug key (SOURCE `android/app/build.gradle:97-101,176-179,268-276`). `.gitignore` excludes `*.keystore`, `*.jks` and `*-keystore.properties`. The `applicationId` is hardcoded; no build property exists yet (SOURCE `build.gradle:155`) |
 
 Not reserved, and safe to keep:
 
@@ -101,12 +101,12 @@ The Android build variant decides how a voice call reaches audio hardware.
 
 ## Reproducible build of unmodified upstream: CONFIRMED
 
-Workstream D built the untouched baseline inside a rootless podman container (Ubuntu 24.04 with the pinned toolchain above). The recipe and its pitfalls are in [MVP-TEST-PLAN.md](MVP-TEST-PLAN.md#build-recipe).
+Workstream D built the untouched baseline inside a rootless podman container (Ubuntu 24.04 with the pinned toolchain above). The recipe and its pitfalls are in [MVP-TEST-PLAN.md](MVP-TEST-PLAN.md#build-recipe). The build succeeded with three fixes applied at run time. The consolidated `Containerfile` that folds those fixes in **has not yet been built as a single file**, so it is an ASSUMPTION until phase 1 item E-04 verifies it.
 
 | Artefact | Result |
 |---|---|
 | Debug APK (`app:assembleDebug`, arm64) | BUILD SUCCESSFUL in 14 min with cold caches. Needs Metro at run time |
-| Self-contained release APK (`NODE_ENV=production WHIP_DISTRIBUTION_CHANNEL=github … app:assembleRelease -Pwhip.previewSigning=true`) | BUILD SUCCESSFUL. 122,334,853 bytes, sha256 `30f3b0e55029ef4aaed91502dd7f770301caccca2dacda03b9ed4c3b96139ec2`, signed with the public Android debug key. Telecom permissions present |
+| Self-contained release APK (`NODE_ENV=production WHIP_DISTRIBUTION_CHANNEL=github … app:assembleRelease -Pwhip.previewSigning=true`) | BUILD SUCCESSFUL. 122,334,853 bytes, sha256 `30f3b0e55029ef4aaed91502dd7f770301caccca2dacda03b9ed4c3b96139ec2`, signed with the public Android debug key. Telecom permissions present. **Use this kind of build only with disposable credentials** (AC-07.12) |
 
 ## Automated test health at baseline: CONFIRMED
 

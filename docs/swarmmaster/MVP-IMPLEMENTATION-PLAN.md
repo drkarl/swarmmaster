@@ -1,141 +1,221 @@
 # MVP implementation plan
 
-This plan orders the decisions in [MVP-DESIGN.md](MVP-DESIGN.md) along the shortest path to a working MVP, following brief section 8:
+This plan orders the decisions in [MVP-DESIGN.md](MVP-DESIGN.md) along the shortest path to a working MVP. It follows the six-phase order the owner set in the round-1 review. The phases put the questions with the most architectural uncertainty first. **Phase 2, feasibility, is the critical gate:** no gap work starts until it passes. That way, two weeks of improvements are not spent before finding out, for example, that the recogniser stops after ten minutes with the screen locked, or that reliable barge-in needs a different speech architecture.
 
-1. Get a reproducible build of unmodified upstream.
-2. Record an evidence baseline.
-3. Find the actual gaps.
-4. Close only those gaps, with the smallest changes.
-5. Validate on a physical device.
-6. Fix whatever problems the validation demonstrates.
-
-**Status: design only.** No application code has been changed. Implementation starts only after the owner has reviewed the design and answered the decisions marked as blocking in [Outstanding decisions](#outstanding-decisions).
+**Status: design only.** No application code has been changed. Implementation starts only after the owner has reviewed this design and answered the decisions that gate phase 1.
 
 ## Phases at a glance
 
-| Phase | Goal | Contents | Who | Gate to leave the phase |
+| Phase | Goal | Contents | Who | Exit gate |
 |---|---|---|---|---|
-| P0 | Reproducible build | Container recipe; unmodified release APK (Telecom on) | Maintainer | **Done (CONFIRMED)** in the design study. Tier 0 is green |
-| P1 | Device baseline | Install the unmodified build. Run the baseline device tests | Owner, on the phone | T-DEV-01, 02 and 07 run and recorded. OD-01 to OD-05 answered |
-| P2 | Source-confirmed gaps | D-08, D-02, D-05, D-04, D-03 | Maintainer | Each PR passes Tier 0 plus its own tests. Then the device re-test |
-| P3 | Gaps that need a decision | D-06 (after OD-07), D-07 (after OD-08) | Maintainer | Tier 0 and RIG-03 pass. T-DEV-07 and T-DEV-14 pass |
-| P4 | Conditional fixes | D-09 stage 2, D-10, D-11, D-12, D-13, contingencies C-1 to C-4 | Maintainer | Only those whose trigger fired in P1 to P3 |
-| P5 | Acceptance | Dry run (15 min), then E2E-01 (60 min walk) | Owner | E2E-01 passes against the signed-off thresholds |
-| P6 | Fix what P5 shows | Fixes limited to defects P5 reproduced | Maintainer | E2E-01 passes again |
-| P7 | Before distribution (not part of the MVP) | D-14 identity, plus D-16 if OD-09 chose it | Maintainer | No reserved artwork or name in the APK. Licences kept |
+| **1** Prepare the test environment | A safe, reproducible way to build, install and test | Owner signing key (D-17), development `applicationId` (D-17), safe test credentials, a verified build recipe, the server rig, Tier 0 baseline | Maintainer, plus the owner for the key and the device facts | See [Gate 1](#gate-1-environment-ready) |
+| **2** Validate fundamental feasibility | Answer the high-uncertainty questions on the real phone before investing | Baseline observations B-01 to B-11, the Smart Turn spike (C-3a), the D-16 feasibility check (F-08), the approval-guard feasibility check (B-08) | Owner on the phone, maintainer for the spikes | **Critical.** See [Gate 2](#gate-2-feasibility-critical) |
+| **3** Implement the confirmed gaps | Close the gaps that are confirmed in source and that phase 2 showed are needed | D-08, D-16 (if F-08 says go), D-02 (plus C-3a or C-3b if Gate 2 requires it), D-05, D-04, D-03 | Maintainer | Each PR is green on Tier 0 and the rig. The device spot-check for each item passes |
+| **4** Conversational notifications | Make the conversation feel natural | D-06 (N1 to N4 and the queue), N2 typed messages, D-07 headset reconnection | Maintainer | Tier 0, RIG-04, T-DEV-07, T-DEV-14 |
+| **5** Device-dependent gaps | Only what the evidence demands | D-09 stage 2, D-10, D-11, D-12, D-13, and C-1, C-2, C-4, C-5 if triggered | Maintainer | Each triggered item's observation is re-run and passes |
+| **6** Acceptance | Prove the MVP | Full regression (Tier 0 plus the rig), privacy verification (T-DEV-03, T-DEV-12, T-DEV-16), every T-DEV acceptance test, the dry run E2E-00, then E2E-01 | Owner, with the maintainer | E2E-01 passes, and every AC in the [traceability matrix](MVP-TEST-PLAN.md#traceability-matrix) is verified |
+| Before distribution (not part of the MVP) | Legal identity | D-14, plus D-16 if it was deferred | Maintainer | No reserved artwork or name. Licences kept |
+
+### Baseline observations are not acceptance tests
+
+Phase 2 runs **baseline observations** (`B-nn`) on the unmodified upstream app. It is built with the D-01 profile and the D-17 identity, and nothing else is changed. An observation has an **expected outcome**, not a pass criterion.
+
+When a known gap shows up as expected, that is **evidence confirming the gap**, not a failure of phase 2. For example, the call ending after a 30 s outage confirms GAP-03. The phase fails only if an observation shows that something **cannot be done** with the planned design and contingencies. The **acceptance tests** (`T-DEV-nn`) run in phase 6, and as spot-checks after the fix they cover, against the final criteria.
+
+## Phase 1: Prepare the test environment
+
+| # | Item | Decision | Depends on | Size | Output |
+|---|---|---|---|---|---|
+| E-01 | Owner signing key: generate it, store it outside the repository with an offline encrypted backup, and keep the passwords in the owner's password manager. Write the procedure down (no code) | D-17 | OD-05 | S | Key held by the owner. INSP-08 |
+| E-02 | Development `applicationId` build property, defaulting to upstream's ID | D-17 | OD-04 | S (one build-file PR) | A SwarmMaster build installs beside upstream Whip |
+| E-03 | Safe test credentials | AC-07.12 | — | S | A dedicated SSH key pair for the phone, authorised only for the account the tests use, revocable, and never reused elsewhere. A separate throw-away key for any preview-signed build, used only on the rig |
+| E-04 | Verify the build recipe: build the consolidated `Containerfile` as a single file (it has not yet been built that way), then commit it with a short README under `scripts/` or `docs/swarmmaster/` | D-01 | — | S | Reproducible-build evidence |
+| E-05 | **Server rig**: a podman pod with sshd, pinned `herdr-core` 0.1.16, and a scripted agent. The agent can reply, write unprompted output, raise each prompt mechanism, set `Blocked`, and be paused or partitioned. A harness records each submission ID's outcome and how many times its marker appears in the agent history | — | — | M | RIG-01 to RIG-04 runnable. Required **before** D-03, D-04 and D-06 |
+| E-06 | Tier 0 baseline run in the container (without AUTO-STATIC, which arrives with D-08) | — | E-04 | S | Green log |
+| E-07 | Phone setup: OxygenOS version recorded, offline English speech pack installed, earbuds paired, Tailscale installed, the dev-ID build installed with the owner key | — | E-01, E-02, OD-01, OD-02 | Owner | Device ready |
+
+### Gate 1: environment ready
+
+All of the following must hold to leave phase 1:
+
+- [ ] E-01 to E-07 are done.
+- [ ] Tier 0 is green.
+- [ ] The rig runs RIG-01.
+- [ ] Decisions answered: **OD-01** (phone and Android version), **OD-04** (side-by-side install), **OD-05** (signing), **OD-06** (one-time downloads), **OD-12** (language).
+- [ ] Facts recorded for the decisions still open: **OD-02** (earbuds and their profiles) and **OD-03** (Herdr backend). Both stay open until confirmed.
+
+## Phase 2: Validate fundamental feasibility (critical gate)
+
+| # | Feasibility question | Observations or spike | Feeds |
+|---|---|---|---|
+| F-01 | Do offline STT and TTS work on the OnePlus, and does its recogniser accept `EXTRA_AUDIO_SOURCE` segmented sessions? | B-02 | C-1 trigger |
+| F-02 | Is the earbud microphone used under Telecom, and which codec (CVSD, mSBC or LC3)? | B-03 | C-2 trigger, OD-02 |
+| F-03 | Does hands-free barge-in work with the earbuds, and is `AcousticEchoCanceler` available? | B-04 | C-5 trigger |
+| F-04 | Does recognition keep restarting with the screen locked in a pocket for 30 to 60 minutes? Do OEM killers or shake-to-stop interfere? | B-05, B-10 | C-4 trigger, D-09, D-12 |
+| F-05 | Can thinking pauses be handled? | B-06, plus the **Smart Turn spike**: a branch that is not merged, enabling the `smart-turn` feature and the Settings entry, measured on the owner's speech | D-02 alone, C-3a or C-3b (OD-17) |
+| F-06 | How does connectivity behave: does the SSH session survive Tailscale roaming, and how long does detection take? | B-07 | D-11, OD-10 |
+| F-07 | Can the approval guard be enforced? Do the owner's agents report `Blocked` or a live prompt for **each** prompt mechanism, and how wide is the race window? | B-08 (on the rig and the real host) | D-04 coverage, OD-19 |
+| F-08 | Is it feasible to compile out OpenAI? | A spike of at most 2 days that turns the `openai` feature off (D-16) | D-16 go or no-go (OD-09) |
+| — | Performance and egress baselines | B-09, B-11 | PT values (OD-14), GAP-11 evidence |
+
+### Gate 2: feasibility (critical)
+
+For each of F-01 to F-08, record one outcome:
+
+- **Viable as is**
+- **Viable with a planned gap fix**
+- **Contingency required**, naming which one
+
+| Result | Action |
+|---|---|
+| All items viable, or need only S or M contingencies (C-2, C-3a, C-5a, C-5b) | Proceed to phase 3 and add the needed contingencies to it |
+| Any item needs a large contingency (C-1, C-4, C-5c) or an owner waiver (C-3b's interaction change, OD-18, OD-19) | **Stop and re-plan with the owner** before phase 3. Firstmate records a decision with the options and their cost |
+| PT values | Proposed from B-09 and B-06, then signed off by the owner (OD-14) before phase 6 |
+
+## Phase 3: Implement the confirmed gaps
+
+Each item is one small PR against `drkarl/swarmmaster`, with its own tests, green on Tier 0. Sizes are ASSUMPTION estimates.
+
+| # | Item | Decision | Requirements | Depends on | Size | Upstream candidate |
+|---|---|---|---|---|---|---|
+| 3.1 | Local-only profile with service-boundary enforcement, AUTO-STATIC and AUTO-LOCALONLY | D-08 | MVP-07 | Gate 2 | M | Partly (E2EE on by default) |
+| 3.2 | Compile out OpenAI (only if F-08 says go) | D-16 | MVP-07 | 3.1, F-08 | M–L | After a Discussion |
+| 3.3 | Configurable end-of-turn silence. Plus C-3a or C-3b if Gate 2 requires it | D-02 (+C-3) | MVP-03 | Gate 2 | S–M (+M) | **Yes** (Smart Turn already upstream) |
+| 3.4 | Audible cues and the Local "reconnecting" notification state | D-05 | MVP-03, MVP-06 | — | S–M | Yes |
+| 3.5 | Approval guard: four status classes, three check points | D-04 | MVP-09 | 3.4, E-05, F-07 | M | **Yes** |
+| 3.6 | Voice call survives reconnects: stages, epochs, delivery states, invariants, persistence contract | D-03 | MVP-06, MVP-10 | 3.4, E-05 | M | **Yes** |
+
+## Phase 4: Conversational notifications
+
+| # | Item | Decision | Requirements | Depends on | Size |
+|---|---|---|---|---|---|
+| 4.1 | Notification categories N1 to N4, and the notice queue | D-06 | MVP-09, MVP-10 | 3.4, 3.6, E-05, OD-07 | M |
+| 4.2 | Bounded wait for headset reconnection | D-07 | MVP-04 | 3.4, OD-08 | M |
+
+## Phase 5: Device-dependent gaps (only when triggered)
+
+| # | Item | Trigger | Size |
+|---|---|---|---|
+| 5.1 | Battery-exemption shortcut (D-09 stage 2) | B-05, T-DEV-11 or E2E-00 show a kill | S |
+| 5.2 | Local suspend on transient focus loss (D-10) | B-07 or T-DEV-09 | M |
+| 5.3 | Network-change probe wake (D-11) | B-07 recovery exceeds PT-14 | S |
+| 5.4 | Shake-to-stop off during calls (D-12) | B-05 false trigger | S |
+| 5.5 | Recover from a replaced turn (D-13) | RIG-03, RIG-04 or E2E-00 | S–M |
+| 5.6 | C-1, C-2, C-4, C-5, unless already brought forward at Gate 2 | Gate 2 | per the design |
+
+## Phase 6: Acceptance
+
+1. Tier 0 and RIG-01 to RIG-04 all green.
+2. Privacy verification: T-DEV-03 (controlled network, observation by destination), T-DEV-12 (database, backup, credential storage, logs), T-DEV-16 (local-only enforcement after an in-place upgrade).
+3. T-DEV-01 to T-DEV-15 against the signed-off PT limits.
+4. E2E-00, a 15-minute dry run.
+5. E2E-01, the one-hour walk. A defect found here becomes a phase-6 fix PR, and E2E-01 is then repeated.
 
 ## Dependency graph
 
 ```
-P0 build ──► P1 device baseline ──┬──► D-01 profile confirmed (T-DEV-07 earbud mic)
-                                  │        └─ if it fails: C-2 (mic routing)
-                                  ├──► T-DEV-02 recogniser present?
-                                  │        └─ if it fails: C-1 (bundled STT), which blocks the MVP until done
-                                  └──► conditional triggers (focus, battery, shake, network)
-
-D-08 local-only profile ─────────── independent; lands first
-D-02 silence setting ─────────────── independent
-D-05 audible cues ──┬──► D-04 approval guard (uses the "agent waiting" cue)
-                    ├──► D-03 survive reconnects (uses the reconnect cues)
-                    ├──► D-06 announcements (OD-07; shares the notice and cue path)
-                    └──► D-07 earbud wait (OD-08)
-D-03 ──► D-13 (same turn-correlation code; land D-03 first)
-all P2 and P3 ──► P5 E2E-01 ──► P6
+Phase 1: E-01 key ─┐
+         E-02 appId ┼─► E-07 phone ready ─┐
+         E-03 creds ┘                    │
+         E-04 recipe ─► E-06 Tier 0       ├─► Gate 1
+         E-05 rig ───────────────────────┘
+Phase 2: B-01..B-11, Smart Turn spike, F-08 spike ─► Gate 2 (critical; may re-plan)
+Phase 3: 3.1 ─► 3.2 (if F-08 go)
+         3.3 (± C-3)
+         3.4 ─┬─► 3.5 (needs E-05)
+              └─► 3.6 (needs E-05)
+Phase 4: 3.4 + 3.6 ─► 4.1 ;  3.4 ─► 4.2
+Phase 5: triggered items only
+Phase 6: everything ─► E2E-00 ─► E2E-01
 ```
 
-P1 does not block P2's code work. The P2 items are confirmed in source and are needed whatever the baseline shows. P1 does block the **thresholds** (OD-14) and every conditional item.
+**Estimate (ASSUMPTION):**
 
-## Work items, in order
-
-Every item is one small, separately reviewable pull request against `drkarl/swarmmaster`, with its own tests, and every one must pass Tier 0 ([MVP-TEST-PLAN.md](MVP-TEST-PLAN.md#tier-0-automated-gates)). Sizes are ASSUMPTION estimates: S is under a day, M is one to three days, L is more than three days.
-
-| # | Item | Decision | Requirements | Depends on | Size | Upstream candidate |
-|---|---|---|---|---|---|---|
-| 1 | Write the build recipe and phone-build profile into the test plan (done in this docs change). Optionally check in a `Containerfile` later | D-01 | MVP-04, MVP-07 | — | S | No |
-| 2 | Local-only build profile `SWARMMASTER_LOCAL_ONLY=1`, plus the static APK check | D-08 | MVP-07 | — | S | Partly (the default-on E2EE) |
-| 3 | Configurable end-of-turn silence | D-02 | MVP-03 | — | S–M | **Yes** |
-| 4 | Audible cues and the Local "reconnecting" notification state | D-05 | MVP-03, MVP-06 | — | S–M | Yes |
-| 5 | Voice approval guard | D-04 | MVP-09 | 4 | S | **Yes** |
-| 6 | Voice call survives reconnects, and Ambiguous turns hold the call instead of ending it | D-03 | MVP-06, MVP-10 | 4 | M | **Yes** |
-| 7 | Between-turn announcements | D-06 | MVP-09 | 4, 6, OD-07 | M | After a Discussion |
-| 8 | Bounded wait for earbud reconnection | D-07 | MVP-04 | 4, OD-08 | M | Yes |
-| 9 | Conditional: shake-to-stop off during calls | D-12 | MVP-03, MVP-05 | T-DEV-08 | S | Yes |
-| 10 | Conditional: network-change probe wake | D-11 | MVP-06 | T-DEV-09 | S | **Yes** |
-| 11 | Conditional: battery-exemption settings shortcut | D-09 | MVP-05 | T-DEV-11 | S | Yes |
-| 12 | Conditional: Local suspend on transient focus loss | D-10 | MVP-04, MVP-05 | T-DEV-09 | M | Yes |
-| 13 | Conditional: recover from a replaced turn | D-13 | MVP-09 | 6, RIG-03 | S–M | Yes |
-| 14 | Before distribution: identity and branding replacement | D-14 | Brief §1, §2 | — | M | No |
-| 15 | Optional: OpenAI-free Cargo feature | D-16 | MVP-07 | OD-09 | M | After a Discussion |
-
-**Estimate to the MVP**, counting items 2 to 8 plus one or two conditional items: about 10 to 16 working days of implementation (ASSUMPTION), plus the owner's device sessions. Contingency C-1, a bundled STT, would add more than a week if T-DEV-02 fails.
+- Phase 1: about 3 to 4 days of maintainer work, plus the owner's setup.
+- Phase 2: about 2 to 3 owner device sessions, plus about 3 days of spikes.
+- Phases 3 and 4: about 12 to 18 working days.
+- Phase 5: depends on the triggers.
+- C-1, C-4 or C-5c would each add more than a week. That is why Gate 2 comes first.
 
 ## Blockers
 
 | Blocker | Effect | How it clears |
 |---|---|---|
-| No device results exist anywhere. Upstream says its own physical matrix is unverified | None of AC-02 to AC-06 can be closed | P1, run by the owner |
-| The reference phone model is unknown (OD-01) | The OEM battery steps, the Telecom behaviour and recogniser availability are unknown | The owner names the model |
-| Whether a recogniser exists that accepts `EXTRA_AUDIO_SOURCE` | If none does, the MVP is blocked until C-1 is built | T-DEV-02 |
-| JS-scheduled recogniser restarts while locked (DOC-CLAIM `docs/voice-chat.md:163-170`) | If they fail, the hands-free scenario is impossible without C-4 | T-DEV-08 and E2E-01 |
-| Package-id clash with an existing upstream install (OD-04) | Uninstalling the upstream app erases its data | The owner decides before P1 |
+| No device results exist yet, and upstream's own physical test matrix is unverified | Nothing in AC-02 to AC-06 can be closed | Phase 2 |
+| OD-01: Android version and recogniser availability not yet confirmed | OEM battery steps, Telecom behaviour and recogniser availability are unknown | The owner confirms on the phone (E-07, B-02) |
+| Whether a recogniser exists that accepts `EXTRA_AUDIO_SOURCE` | If none does, the MVP is blocked until C-1 | B-02 at Gate 2 |
+| Recogniser restarts are scheduled from JS while the phone is locked (DOC-CLAIM `docs/voice-chat.md:163-170`) | If restarts fail, the scenario is impossible without C-4 | B-05 at Gate 2 |
+| Hands-free barge-in | If it is unavailable, the MVP is blocked until C-5 | B-04 at Gate 2 |
+| Thinking pauses | If neither silence nor Smart Turn copes, the interaction must change (C-3b, OD-17) | B-06 and the Smart Turn spike at Gate 2 |
+| The Herdr protocol has no conditional send | The approval guard cannot be absolute | Documented (D-04). OD-19 decides whether the residual risk is acceptable |
 
 ## Risks
 
-Ranked by likely effect on the one-hour walk. Security and privacy risks are in [SECURITY-PRIVACY.md](SECURITY-PRIVACY.md#identified-risks).
+Risks are ranked by likely effect on the one-hour walk. Security and privacy risks are in [SECURITY-PRIVACY.md](SECURITY-PRIVACY.md#identified-risks).
 
 | # | Risk | Likelihood / impact | Mitigation |
 |---|---|---|---|
-| 1 | Locked-screen recognition stops (JS scheduling, OEM killers) | Unknown / high | T-DEV-08 early. D-09. C-4 |
-| 2 | The earbud microphone is not used, or narrowband HFP lowers accuracy | Medium / high | D-01 Telecom. T-DEV-07. Prefer mSBC or LE Audio earbuds (OD-02). C-2 |
-| 3 | The call ends on ordinary events (outage, earbud drop, focus, shake, a phone call) | High (today) / high | D-03, D-07, D-10, D-12. OD-16 |
-| 4 | No on-device recogniser on the OEM build | Medium / blocks the MVP | T-DEV-02 first. C-1 |
-| 5 | A spoken reply lands in an approval prompt | Medium / high | D-04 |
-| 6 | A fixed 800 ms silence splits thinking pauses | High / medium | D-02 |
-| 7 | Merge friction with a fast-moving upstream | High / medium | Small additive PRs, unchanged names, upstream-first where possible |
-| 8 | Battery or thermal limits exceeded over an hour | Unknown / medium | Measured in T-DEV-10 and E2E-01. The always-on recogniser is the largest draw (ASSUMPTION) |
-| 9 | Someone else's speech nearby is taken as a barge-in prompt | Low–medium / medium | Earbud microphone, VAD sensitivity, D-04 for approvals |
-| 10 | Build environment drift (Node, JDK, `cmake` on `PATH`, Metro crawling caches) | Medium / low | The container recipe in the test plan |
+| 1 | Locked-screen recognition stops (JS scheduling, OEM killers) | Unknown / high | B-05 at Gate 2, D-09, C-4 |
+| 2 | Hands-free barge-in is unavailable or unreliable | Unknown / high | B-04 at Gate 2, C-5 |
+| 3 | Thinking pauses split turns, or make every turn slow | High / high | B-06, the Smart Turn spike, C-3 |
+| 4 | Earbud microphone not used, or narrowband HFP hurts accuracy | Medium / high | D-01, B-03, OD-02, C-2 |
+| 5 | Calls end on ordinary events | High today / high | D-03, D-07, D-10, D-12, OD-16 |
+| 6 | No on-device recogniser on the OEM build | Medium / blocks | B-02, C-1 |
+| 7 | A spoken reply lands in an approval prompt | Medium / high | D-04. The residual window is documented |
+| 8 | A test build signed with a public key holds real credentials | Removed by design | D-17, AC-07.12, INSP-08 |
+| 9 | Merge friction with a fast-moving upstream, especially D-16's 16 shared files | High / medium | Small PRs, F-08 go/no-go, upstream first |
+| 10 | Battery or thermal limits exceeded | Unknown / medium | B-09, T-DEV-10 |
 
 ## Upstream contribution candidates
 
-These are generic and carry no SwarmMaster-specific content. Propose them to `kosumic/whip` following `CONTRIBUTING.md`: small PRs with a test plan, and a Discussion first for anything that changes behaviour substantially.
+These are generic and contain nothing SwarmMaster-specific. Owner-recommended default for OD-15: **land them in the fork first, then propose the suitable ones upstream**. Upstream proposals follow `CONTRIBUTING.md`: small PRs with a test plan, and a Discussion first for substantial behaviour changes.
 
 | Change | Why upstream would want it |
 |---|---|
-| D-02 configurable silence | The constant has no Settings control. Its walk/desk trade-off applies to every user |
-| D-04 voice approval guard | Enforces upstream's own documented rule (`docs/voice-chat.md:139-141`) |
-| D-03 survive reconnects | Upstream already values honest failure. This keeps the honesty and stops a short outage from ending the call |
-| D-11 network-change probe | Generalises the Tailcat-only network callback to plain SSH |
-| D-05 Local reconnect cues and notification state | Gives Local calls the reconnect state that already exists for Realtime |
-| D-12, D-07, D-10, D-13 | Robustness fixes, each separate |
-| Doc fix: `docs/voice-chat.md:172-176` | The text is out of date: Local voice does register with Telecom on the GitHub channel |
-| D-16 OpenAI-free build feature | Offers a smaller, cloud-free build. Discussion first |
-
-Landing a change upstream first, then merging it back, keeps the fork small. While an upstream review is pending, the fork may carry the patch.
+| D-02 configurable silence | The current constant cannot be changed in Settings, and the trade-off it fixes affects every user |
+| D-04 approval guard | Enforces upstream's own documented rule (`docs/voice-chat.md:139-141`) |
+| D-03 survive reconnects, with invariants | Keeps upstream's honest-failure semantics without ending the call |
+| D-11 network-change probe | Generalises the Tailcat-only network callback |
+| D-05 Local reconnect cues | Gives Local calls the reconnect state that Realtime already has |
+| D-12, D-07, D-10, D-13 | Robustness fixes, one PR each |
+| Doc fix: `docs/voice-chat.md:172-176` | Outdated text about Telecom registration |
+| D-16 OpenAI-free build feature | A smaller build with no cloud dependency. Discussion first |
+| To **Herdr** (not Whip): a conditional `pane.send_text` | The only way to close D-04's residual window |
 
 ## Outstanding decisions
 
-This is the single deduplicated list of every open owner question from workstreams A to D and from the consolidation. The **Blocks** column shows the earliest phase or item that needs the answer. Each entry has a recommended default, so work can go ahead if the owner agrees.
+This is the single, deduplicated list of the owner's open questions from workstreams A to D, the consolidation and the round-1 review.
 
-| ID | Decision | Raised by | Recommended default | Blocks |
+- **Owner-recommended default (not yet decided)** records the owner's round-1 recommendations verbatim in substance. These are recommendations. They are **not** decisions until the owner confirms them.
+- **Blocks** names the earliest gate or item that needs the decision.
+
+| ID | Decision | Raised by | Owner-recommended default (not yet decided) | Blocks |
 |---|---|---|---|---|
-| OD-01 | Exact reference phone: make, model and Android version. Does it have Google's (or the OEM's) on-device speech service with an offline English pack? | A Q1, B Q1, D Q1 | — (facts needed) | P1 |
-| OD-02 | Exact earbuds. Do they support HFP wideband (mSBC) or LE Audio, or only narrowband CVSD? | A Q2, B Q1, D Q2 | Prefer mSBC or LE Audio earbuds | P1 (T-DEV-07) |
-| OD-03 | Which Herdr backend does the owner run: Legacy Herdr (the default for new hosts) or Herdr Core? | D Q3 | Use whatever is installed. Herdr Core has the hermetic test | P1 |
-| OD-04 | Is upstream Whip already installed on the phone, with data to keep? The test build uses the same package id, so installing it means uninstalling and losing that data | D Q4 | Back up and uninstall upstream on the test phone, or wait for D-14's new `applicationId` | P1 |
-| OD-05 | Signing: use the preview (public debug key) build for personal testing, or create the owner's own keystore now? | D Q5 | Preview key for P1 to P5. Own key before any distribution | P1 |
-| OD-06 | Is a one-time download acceptable during setup? Phonon model from Hugging Face; the `herdr-core` test binary from `releases.herdr.dev`, needed only for the tests | D Q6, B | Yes. Both are one-time, hash-checked and need no account | P1 |
-| OD-07 | Notifications during a call: spoken short notice ("X is waiting" or "X finished"), a tone only, or both? Should unprompted replies from the pinned agent be read aloud in full, or only announced? Which sessions count: the pinned one only, or every session with announcements on? | A Q3, B (consolidation) | Short spoken notice for the pinned session and for sessions with announcements on. Unprompted pinned replies: announce plus first sentence | Item 7 |
-| OD-08 | Earbuds disconnect mid-walk: keep upstream's "end the call", or suspend for up to 60 s and resume when they return? Never the speaker either way | A Q4, B Q2 | Suspend for 60 s, then end | Item 8 |
-| OD-09 | Strength of local-only mode: build-time configuration profile only (D-08), or also compile out the OpenAI code (D-16)? Keep OpenAI cloud voice available in SwarmMaster at all? | A Q5, C Q1, C Q2 | D-08 now. D-16 only if an architectural guarantee is wanted before distribution | Item 2 / item 15 |
-| OD-10 | How long a voice call should keep waiting through an outage before giving up | C Q3 | 10 min, with "Still reconnecting" every 60 s. Revisit after T-DEV-09 | Item 6 |
-| OD-11 | Is remote push (the notify relay) ever wanted? | C Q4 | No for the MVP. Live SSH alerts cover the walk. If ever needed, self-host the relay with E2EE on | — |
-| OD-12 | Language: is English the only language for spoken replies? Phonon is English-only, and system voices vary | A Q6 | English only for the MVP | P1 (TTS choice) |
-| OD-13 | Distribution: sideloaded GitHub-channel APK, or any wish for the Play Store? Play would force the media fallback, which lacks Bluetooth microphone routing | A Q7 | Sideload only | P7 |
-| OD-14 | Sign off the performance thresholds and the walk default for silence (PROPOSED 1.2 s) after the baseline measurements | B Q3 | Accept the PROPOSED table in the test plan, then adjust after T-DEV-10 | P5 |
-| OD-15 | Contribution policy: land generic fixes upstream first, or carry them in the fork? | B (consolidation), A | Open a PR in the fork, and propose it upstream at the same time | Items 3 to 6 |
-| OD-16 | An incoming phone call ends the voice call (Telecom rejects hold). Accept this for the MVP? | Consolidation (from B) | Accept | P5 |
+| OD-01 | Reference phone: make, model, Android version, and whether an on-device recogniser with an offline English pack is available | A Q1, B Q1, D Q1 | **OnePlus 11 (Snapdragon 8 Gen 2, 16 GB), Android version to confirm.** Confirm the Android version and recogniser availability | Gate 1 |
+| OD-02 | Exact earbuds, and their call-audio capability (CVSD, mSBC or LE Audio) | A Q2, B Q1, D Q2 | Confirm the exact model and its actual call-audio capabilities. **Open** | Gate 1 (facts), B-03 |
+| OD-03 | Herdr backend: Legacy Herdr or Herdr Core? | D Q3 | Inspect the existing installation. **Open** | Gate 1 (facts), B-08 |
+| OD-04 | An existing upstream Whip install on the phone | D Q4 | Side-by-side install with a distinct application ID (D-17) | Gate 1 (E-02) |
+| OD-05 | Signing | D Q5, round-1 review | An owner-controlled keystore from the first real device test. The public preview key only with disposable credentials (D-17) | Gate 1 (E-01) |
+| OD-06 | One-time downloads: Phonon, Smart Turn if C-3a, and the `herdr-core` test binary | D Q6, B | Yes: explicit, one-time, hash-verified downloads | Gate 1 |
+| OD-07 | Form of notifications during a call (D-06) | A Q3, B, round-1 review | Short spoken notifications, configurable per session. Full replies to the user's explicit messages (N1, N2) | 4.1 |
+| OD-08 | What happens when the earbuds disconnect mid-walk | A Q4, B Q2 | Suspend for 60 s, then end safely | 4.2 |
+| OD-09 | How strong local-only mode is: D-08 only, or D-16 as well? | A Q5, C Q1, C Q2, round-1 review | Architectural removal of cloud speech (D-16), subject to the F-08 go/no-go | 3.2 |
+| OD-10 | How long a voice call keeps waiting through an outage before ending | C Q3 | 10 minutes at first, with periodic audible reminders | 3.6 |
+| OD-11 | Remote push (notify relay) | C Q4 | No for the MVP | — |
+| OD-12 | Language for spoken replies | A Q6 | English for the MVP, with no architectural restriction on future languages | Gate 1 |
+| OD-13 | Distribution | A Q7 | Sideload only | Before distribution |
+| OD-14 | Performance thresholds (PT) and the walking silence value | B Q3 | Confirm the thresholds through actual measurements (B-09, B-06) | Before phase 6 |
+| OD-15 | Upstream contribution policy | B, A | Fork first, then propose suitable generic improvements upstream | 3.x |
+| OD-16 | An incoming phone call ends the voice call | Consolidation | Accept upstream behaviour for the MVP | Phase 6 |
+| OD-17 | If silence alone fails PT-11: Smart Turn (C-3a), an explicit spoken end word plus a long timeout (C-3b), or relaxed thinking-pause targets? | Round-1 review (thinking pauses) | *None given.* Firstmate suggests C-3a if the spike meets the PTs, otherwise C-3b | Gate 2 |
+| OD-18 | If C-5a and C-5b fail: build software echo cancellation (C-5c), or waive hands-free speech interruption in favour of an earbud tap? | Round-1 review (barge-in) | *None given.* Firstmate suggests that a waiver is not acceptable for the MVP, and that C-5c means re-planning | Gate 2 |
+| OD-19 | Approval guard: accept the documented residual race window? Allow voice sends while the agent is `Working` (needed for barge-in during agent work)? What to do about prompt mechanisms that report no state? | Round-1 review (approval guard) | *None given.* Firstmate suggests accepting the measured window, allowing `Working` with the final checks, and treating any unprotected mechanism as a voice-off condition for that agent kind | Gate 2 (F-07), 3.5 |
 
 ## Physical-device work for the owner
 
-The device test list is in [MVP-TEST-PLAN.md](MVP-TEST-PLAN.md#physical-device-tests-the-owner-must-run). P1 needs T-DEV-01, T-DEV-02, T-DEV-07, T-DEV-08 (10 min) and T-DEV-11. P5 needs the rest, then E2E-01.
+- **Phase 1 (E-07):** set up the phone.
+- **Phase 2:** baseline observations B-01 to B-11, about 2 to 3 sessions.
+- **Phase 4:** spot checks T-DEV-07 and T-DEV-14.
+- **Phase 6:** every T-DEV acceptance test, E2E-00 and E2E-01.
+
+The steps are in [MVP-TEST-PLAN.md](MVP-TEST-PLAN.md#physical-device-work-the-owner-must-do).

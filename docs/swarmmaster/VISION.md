@@ -41,10 +41,10 @@ The MVP is done when this scenario passes on the reference device (see [MVP-TEST
 
 | Item | Reference | Status |
 |---|---|---|
-| Phone | Android, Snapdragon 8 Gen 2 | Exact make, model and Android version still to be confirmed (decision OD-01) |
-| Audio | Bluetooth earbuds | Model and supported profiles (HFP narrowband or wideband, LE Audio) still to be confirmed (OD-02) |
+| Phone | Android, Snapdragon 8 Gen 2 | Candidate: OnePlus 11 (Snapdragon 8 Gen 2, 16 GB). Android version and on-device recogniser still to be confirmed (decision OD-01) |
+| Audio | Bluetooth earbuds | Model and supported profiles (HFP narrowband or wideband, LE Audio) still to be confirmed. Open (OD-02) |
 | Network | Home Wi-Fi and mobile data. Private networking comes from a separately installed Tailscale client | SwarmMaster sees an ordinary SSH target. It does not manage the tunnel |
-| Remote side | A personal computer running Herdr, with coding agents inside Herdr panes | Which Herdr backend is used, Legacy Herdr or Herdr Core, is still to be confirmed (OD-03) |
+| Remote side | A personal computer running Herdr, with coding agents inside Herdr panes | Which Herdr backend is used, Legacy Herdr or Herdr Core, is still to be confirmed. Open (OD-03) |
 | Speech | Speech-to-text and text-to-speech both run on the phone | No speech servers, no speech APIs, no speech subscriptions |
 
 ## Primary use cases
